@@ -10,7 +10,7 @@
 // Sibling modules are imported with this module's own query string (the integration serves
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
-const { dayParts, esc, filterMeals, ingredientLines, parseIngredientLines, parseStepLines, weekSummaryText, weeksOf } =
+const { dayParts, esc, filterMeals, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
   await import(`./homeapi-layout.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
@@ -35,7 +35,16 @@ const STYLE = `
     border: 1.5px solid var(--hg-line); }
   .summary.ok { border-color: var(--hg-ok); }
   .summary.warn { border-color: var(--hg-warn); }
-  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+  /* The layout follows the width of the card (a container query), not of the screen: in a dashboard view with
+     several columns the card is narrow even on a wide monitor. */
+  .wrap { container-type: inline-size; }
+  .week-block + .week-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hg-line); }
+  .week-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .week-name { font-size: 1rem; font-weight: 600; }
+  .week-range { color: var(--secondary-text-color); font-size: .85rem; }
+  .week-head .summary { margin: 0 0 0 auto; }
+  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+  .day.past { opacity: .5; }
   .day { border: 1px solid var(--hg-line); border-radius: 14px; padding: 8px; display: flex;
     flex-direction: column; gap: 6px; min-width: 0; background: rgba(0, 0, 0, .18); backdrop-filter: blur(6px); }
   .day.today { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color) inset; }
@@ -74,7 +83,7 @@ const STYLE = `
   .banner.error { background: var(--error-color, #db4437); color: #fff; }
   .empty { color: var(--secondary-text-color); padding: 16px 0; text-align: center; }
   .panel-title { font-weight: 500; margin: 0 0 8px; }
-  @media (max-width: 720px) {
+  @container (max-width: 700px) {
     .week { grid-template-columns: 1fr; }
     .day { flex-direction: row; align-items: stretch; gap: 8px; }
     .day .when { flex-direction: column; min-width: 3.2rem; justify-content: center; }
@@ -274,7 +283,7 @@ class HomeApiCard extends HTMLElement {
       <div class="head"><h2>${esc(this._config.title)}</h2>
         <div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("platos", "Platos")}${tab("categorias", "Categorías")}</div></div>
       ${this._error ? `<div class="banner error" role="alert">${esc(this._error)}</div>` : ""}
-      ${body}</ha-card>`;
+      <div class="wrap">${body}</div></ha-card>`;
     if (keepFocus) {
       const input = this.shadowRoot.querySelector(`[data-f="${keepFocus}"]`);
       input?.focus();
@@ -290,21 +299,27 @@ class HomeApiCard extends HTMLElement {
 
   _renderMenu(data) {
     if (this._picker) return this._renderPicker(data);
-    const weeks = weeksOf(data.dias)
-      .map(
-        (week) => `<div class="week">${week
+    // One block per week, each with its own name, date range and summary, so it is clear where a week ends.
+    return weeksOf(data.dias)
+      .map((week, i) => {
+        const stats = weekStats(week, data.hoy);
+        const tone = stats.asignadas === stats.total ? "ok" : stats.dias_vacios.length ? "warn" : "";
+        const days = week
           .map((d) => {
             const p = dayParts(d.fecha);
-            return `<div class="day ${d.fecha === data.hoy ? "today" : ""}">
+            const cls = [d.fecha === data.hoy ? "today" : "", d.fecha < data.hoy ? "past" : ""].join(" ");
+            return `<div class="day ${cls}">
               <div class="when"><span>${p.weekday}</span><span>${p.day} ${p.month}</span></div>
               ${this._slotButton(d, "comida", "Comida")}${this._slotButton(d, "cena", "Cena")}</div>`;
           })
-          .join("")}</div>`,
-      )
+          .join("");
+        return `<section class="week-block">
+          <div class="week-head"><span class="week-name">${esc(weekName(i))}</span>
+            <span class="week-range">${esc(weekRange(week))}</span>
+            <span class="summary ${tone}">${esc(weekSummaryText(stats))}</span></div>
+          <div class="week">${days}</div></section>`;
+      })
       .join("");
-    const r = data.resumen;
-    const tone = r.asignadas === r.total ? "ok" : r.dias_vacios.length ? "warn" : "";
-    return `<div class="summary ${tone}">${esc(weekSummaryText(r))}</div>${weeks}`;
   }
 
   _renderPicker(data) {

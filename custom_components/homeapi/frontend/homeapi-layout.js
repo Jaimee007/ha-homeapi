@@ -29,6 +29,29 @@ export function weeksOf(days) {
   return weeks;
 }
 
+/** "Esta semana", "Próxima semana", ... for the n-th week of the grid (0 = the week of today). */
+export function weekName(index) {
+  return ["Esta semana", "Próxima semana"][index] ?? `Dentro de ${index} semanas`;
+}
+
+/** "14 – 20 dic", or "28 dic – 3 ene" when the week crosses two months. */
+export function weekRange(week) {
+  if (!week.length) return "";
+  const a = dayParts(week[0].fecha);
+  const b = dayParts(week[week.length - 1].fecha);
+  return a.month === b.month ? `${a.day} – ${b.day} ${b.month}` : `${a.day} ${a.month} – ${b.day} ${b.month}`;
+}
+
+/** Same shape as the sensor's `resumen`, for one week of the grid. Days already gone are not "sin planificar". */
+export function weekStats(week, hoy) {
+  const asignadas = week.reduce((n, d) => n + (d.comida ? 1 : 0) + (d.cena ? 1 : 0), 0);
+  return {
+    asignadas,
+    total: week.length * 2,
+    dias_vacios: week.filter((d) => !d.comida && !d.cena && d.fecha >= hoy).map((d) => d.fecha),
+  };
+}
+
 /** "Hay 5 días sin planificar" / "Semana completa". */
 export function weekSummaryText(resumen) {
   const empty = resumen.dias_vacios.length;

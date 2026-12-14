@@ -1,7 +1,7 @@
 from datetime import date
 
 import pytest
-from logic.models import parse_day_menu, parse_meal
+from logic.models import DINNER, LUNCH, parse_day_menu, parse_meal, slot_from_name
 
 
 def test_meal_name_is_stripped_and_steps_are_ordered():
@@ -36,6 +36,15 @@ def test_day_menu_with_an_empty_slot():
     assert entry.day == date(2026, 12, 13)
     assert entry.lunch is None
     assert entry.dinner.nombre == "Tortilla francesa"
+
+
+def test_service_slot_names_map_to_the_slots_the_client_uses():
+    # The services take "comida"/"cena"; the client only knows "lunch"/"dinner". A missing mapping reached
+    # production once: every asignar_plato call failed with "unknown slot 'comida'".
+    assert slot_from_name("comida") == LUNCH
+    assert slot_from_name("cena") == DINNER
+    with pytest.raises(ValueError):
+        slot_from_name("brunch")
 
 
 def test_a_payload_without_the_expected_keys_is_a_value_error():

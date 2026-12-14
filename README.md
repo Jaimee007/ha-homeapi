@@ -40,8 +40,8 @@ The card reads `sensor.homeapi_datos` and writes only through the `homeapi.*` se
 | Entity | Meaning |
 |---|---|
 | `calendar.homeapi_menu` | Lunch (14:00-15:30) and dinner (21:00-22:00) of every loaded day |
-| `sensor.homeapi_comida_hoy`, `sensor.homeapi_cena_hoy` | Today's meals (unknown when none is assigned) |
-| `sensor.homeapi_comida_manana`, `sensor.homeapi_cena_manana` | Tomorrow's meals |
+| `sensor.homeapi_comida_de_hoy`, `sensor.homeapi_cena_de_hoy` | Today's meals (unknown when none is assigned) |
+| `sensor.homeapi_comida_de_manana`, `sensor.homeapi_cena_de_manana` | Tomorrow's meals |
 | `sensor.homeapi_platos`, `sensor.homeapi_categorias` | How many dishes and categories exist |
 | `sensor.homeapi_datos` | The grid, the catalogs and the week summary, as attributes for the card |
 

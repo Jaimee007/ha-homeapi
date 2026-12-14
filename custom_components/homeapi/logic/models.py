@@ -13,6 +13,16 @@ from typing import Any
 LUNCH = "lunch"
 DINNER = "dinner"
 SLOTS = (LUNCH, DINNER)
+# The names the services accept (Spanish, as shown in the UI) and the slot each one means.
+SLOT_NAMES = {"comida": LUNCH, "cena": DINNER}
+
+
+def slot_from_name(name: str) -> str:
+    """'comida' -> LUNCH, 'cena' -> DINNER. Raises ValueError for anything else."""
+    try:
+        return SLOT_NAMES[name]
+    except KeyError:
+        raise ValueError(f"unknown meal slot {name!r}; use one of {sorted(SLOT_NAMES)}") from None
 
 
 @dataclass(frozen=True)

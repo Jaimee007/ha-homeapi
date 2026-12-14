@@ -25,7 +25,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import CONF_API_KEY, CONF_URL, DOMAIN
 from .coordinator import HomeApiCoordinator
 from .logic.client import ApiError, HomeApiClient
-from .logic.models import DINNER, LUNCH
+from .logic.models import slot_from_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +34,8 @@ INTEGRATION_DIR = Path(__file__).parent
 PLATFORMS = ["sensor", "calendar"]
 NOT_SET_UP = "HomeAPI is not set up. Add it in Settings > Devices & services, or wait for it to finish loading."
 
-SLOT = vol.In({"comida": LUNCH, "cena": DINNER})
+# `vol.In({...})` with a dict only checks the keys and returns the key unchanged, so it must be mapped explicitly.
+SLOT = vol.All(cv.string, slot_from_name)
 INGREDIENT_ENTRY = vol.Schema({vol.Required("ingredient_id"): vol.Coerce(int), vol.Optional("spec", default=""): cv.string})
 IDS = vol.All(cv.ensure_list, [vol.Coerce(int)])
 STEPS = vol.All(cv.ensure_list, [cv.string])
@@ -83,7 +84,7 @@ async def _write(hass: HomeAssistant, call: ServiceCall) -> dict | None:
     client, data = coordinator.client, call.data
     try:
         result = await _dispatch(client, call.service, data)
-    except ApiError as err:
+    except (ApiError, ValueError) as err:
         # The API's own text ("Comida no encontrada") reaches the user; the key is never in it.
         raise HomeAssistantError(str(err)) from err
     await coordinator.async_request_refresh()

@@ -7,6 +7,9 @@ import {
   ingredientLines,
   parseIngredientLines,
   parseStepLines,
+  weekName,
+  weekRange,
+  weekStats,
   weekSummaryText,
   weeksOf,
 } from "../../custom_components/homeapi/frontend/homeapi-layout.js";
@@ -54,6 +57,32 @@ test("ingredient and step lines round-trip", () => {
   ]);
   assert.equal(ingredientLines(parsed), "Arroz blanco: 200 gr\nCebollas\nHuevos: 2");
   assert.deepEqual(parseStepLines("Batir\n\n Hacer tortilla "), ["Batir", "Hacer tortilla"]);
+});
+
+const mk = (fecha, comida = null, cena = null) => ({ fecha, comida, cena });
+const plato = { id: 1, nombre: "x" };
+const DEC = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"];
+const CROSS = ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"];
+
+test("weekRange names one month once, and both when the week crosses months", () => {
+  assert.equal(weekRange(DEC.map((f) => mk(f))), "14 – 20 dic");
+  assert.equal(weekRange(CROSS.map((f) => mk(f))), "28 dic – 3 ene");
+  assert.equal(weekRange([]), "");
+});
+
+test("weekName", () => {
+  assert.equal(weekName(0), "Esta semana");
+  assert.equal(weekName(1), "Próxima semana");
+  assert.equal(weekName(3), "Dentro de 3 semanas");
+});
+
+test("weekStats counts the meals and only lists empty days from today on", () => {
+  const week = DEC.map((f, i) => mk(f, i === 0 ? plato : null, i === 1 ? plato : null));
+  const s = weekStats(week, "2026-12-16"); // Mon and Tue are already past
+  assert.equal(s.asignadas, 2);
+  assert.equal(s.total, 14);
+  assert.deepEqual(s.dias_vacios, ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"]);
+  assert.equal(weekStats(DEC.map((f) => mk(f)), "2026-12-01").dias_vacios.length, 7); // a week still to come
 });
 
 test("esc neutralises markup", () => {
