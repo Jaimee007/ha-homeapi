@@ -1,0 +1,67 @@
+asignar_plato:
+  fields:
+    fecha:
+      required: true
+      selector: {date: {}}
+    momento:
+      required: true
+      selector:
+        select:
+          options: [comida, cena]
+    plato_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+quitar_plato:
+  fields:
+    fecha:
+      required: true
+      selector: {date: {}}
+    momento:
+      required: true
+      selector:
+        select:
+          options: [comida, cena]
+crear_plato:
+  fields:
+    nombre:
+      required: true
+      selector: {text: {}}
+    categorias:
+      selector: {object: {}}
+    ingredientes:
+      selector: {object: {}}
+    pasos:
+      selector: {object: {}}
+editar_plato:
+  fields:
+    plato_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+    nombre:
+      selector: {text: {}}
+    categorias:
+      selector: {object: {}}
+    ingredientes:
+      selector: {object: {}}
+    pasos:
+      selector: {object: {}}
+borrar_plato:
+  fields:
+    plato_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+crear_categoria:
+  fields:
+    nombre:
+      required: true
+      selector: {text: {}}
+borrar_categoria:
+  fields:
+    categoria_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+crear_ingrediente:
+  fields:
+    nombre:
+      required: true
+      selector: {text: {}}

@@ -1,0 +1,32 @@
+{
+  "title": "HomeAPI",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to HomeAPI",
+        "description": "The local address of the HomeAPI server and its API key.",
+        "data": {
+          "url": "HomeAPI URL",
+          "api_key": "API key"
+        }
+      },
+      "reconfigure": {
+        "title": "HomeAPI connection",
+        "description": "Change the address or the key.",
+        "data": {
+          "url": "HomeAPI URL",
+          "api_key": "API key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach HomeAPI at that address.",
+      "invalid_auth": "HomeAPI refused the API key.",
+      "invalid_url": "That is not a valid address (use http:// or https://)."
+    },
+    "abort": {
+      "already_configured": "HomeAPI is already set up.",
+      "reconfigure_successful": "The connection was updated."
+    }
+  }
+}
