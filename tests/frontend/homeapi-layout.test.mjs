@@ -111,3 +111,15 @@ test("isDrag tells a tap from a drag", () => {
 test("esc neutralises markup", () => {
   assert.equal(esc('<img onerror="x">'), "&lt;img onerror=&quot;x&quot;&gt;");
 });
+
+test("edgeScrollSpeed is 0 in the middle, grows towards the edges and caps at max", async () => {
+  const { edgeScrollSpeed } = await import("../../custom_components/homeapi/frontend/homeapi-layout.js");
+  assert.equal(edgeScrollSpeed(400, 0, 800), 0);
+  assert.equal(edgeScrollSpeed(72, 0, 800), 0); // the zone starts below this
+  assert.ok(edgeScrollSpeed(36, 0, 800) < 0 && edgeScrollSpeed(36, 0, 800) > -16);
+  assert.ok(edgeScrollSpeed(10, 0, 800) < edgeScrollSpeed(40, 0, 800)); // closer to the top = faster upwards
+  assert.equal(edgeScrollSpeed(-30, 0, 800), -16);
+  assert.ok(edgeScrollSpeed(780, 0, 800) > edgeScrollSpeed(740, 0, 800));
+  assert.equal(edgeScrollSpeed(900, 0, 800), 16);
+  assert.equal(edgeScrollSpeed(100, 56, 700), -Math.round(16 * (56 + 72 - 100) / 72)); // a scroller that starts below the page top
+});

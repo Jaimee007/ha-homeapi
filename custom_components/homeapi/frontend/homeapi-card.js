@@ -10,7 +10,7 @@
 // Sibling modules are imported with this module's own query string (the integration serves
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
-const { dayParts, dropPlan, esc, filterMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
+const { dayParts, dropPlan, edgeScrollSpeed, esc, filterMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
   await import(`./homeapi-layout.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
@@ -49,7 +49,16 @@ const STYLE = `
   .slot.filled { cursor: grab; user-select: none; -webkit-user-select: none; }
   .slot.moving { border-style: solid; border-color: var(--primary-color); box-shadow: 0 0 0 2px var(--primary-color) inset; }
   .banner.moving { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .slot { position: relative; }
   .slot.dragging { opacity: .35; }
+  /* The drag handle: only on touch screens (a mouse drags the whole slot). touch-action: none is what stops the
+     browser from scrolling while a finger holds it. */
+  .grip { display: none; position: absolute; right: 3px; top: 50%; width: 36px; height: 40px; margin-top: -20px;
+    align-items: center; justify-content: center; border-radius: 10px; background: rgba(255, 255, 255, .08);
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+  .grip::before { content: ""; width: 12px; height: 18px; opacity: .75; color: var(--primary-text-color);
+    background-image: radial-gradient(circle, currentColor 1.4px, transparent 1.9px); background-size: 6px 6px; }
+  @media (hover: none), (pointer: coarse) { .grip { display: flex; } .slot.filled { padding-right: 42px; } }
   .slot.drop-move { border-color: var(--hg-ok); border-style: solid; background: rgba(80, 161, 79, .18); }
   .slot.drop-swap { border-color: var(--hg-warn); border-style: solid; background: rgba(255, 198, 64, .16); }
   .drag-ghost { position: fixed; z-index: 9999; pointer-events: none; padding: 8px 12px; border-radius: 12px; max-width: 14rem;
@@ -122,15 +131,36 @@ class HomeApiCard extends HTMLElement {
     root.addEventListener("click", (e) => this._onClick(e));
     root.addEventListener("input", (e) => this._onInput(e));
     root.addEventListener("pointerdown", (e) => this._dragStart(e));
-    this._drag = null; // mouse drag in progress: { src, el, pointerId, x, y, active, ghost }
+    this._drag = null; // drag in progress: { src, el, pointerId, x0, y0, x, y, active, ghost, scroller, top, bottom }
     this._suppressClick = false;
+    this._dirty = false; // a data update arrived during a drag: render once it ends
+    this._scrollRaf = 0;
+    // The dashboard's swipe-between-views plugin (swipe_nav) listens to touchstart/touchmove on an element above
+    // the cards, in the capture phase, and ignores a gesture whose touchstart it never saw. A capture listener on
+    // window runs before that one, so a touch that starts on a drag handle can be hidden from it, and only that
+    // touch: swiping anywhere else on the card still changes view. Pointer events are separate events, so the drag
+    // itself is not affected.
+    this._shieldGrip = (e) => {
+      if (e.composedPath().some((n) => n.classList?.contains?.("grip") && n.getRootNode() === this.shadowRoot)) e.stopPropagation();
+    };
     this._moving = null; // "move mode" (touch): { fecha, momento } of the slot waiting for a destination
   }
 
-  // Drag and drop (mouse) -------------------------------------------------------------------------------------
-  // Mouse only. A finger drag competes with the page's own gestures: scrolling, and the dashboard's
-  // swipe-between-views plugin, which listens in the capture phase and cannot be stopped from a card. Touch
-  // screens use "move mode" instead: open a slot, press "Mover o intercambiar", tap the destination.
+  connectedCallback() {
+    window.addEventListener("touchstart", this._shieldGrip, { capture: true, passive: true });
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("touchstart", this._shieldGrip, { capture: true });
+    cancelAnimationFrame(this._scrollRaf);
+  }
+
+  // Drag and drop ---------------------------------------------------------------------------------------------
+  // A mouse drags a filled slot from anywhere on it (after 8 px of movement, so a click still opens the picker).
+  // A finger drags from the handle on the right of the slot (.grip): the handle has touch-action: none, so the
+  // browser does not scroll while it is held, and swipe_nav is kept from seeing the touch (see _shieldGrip). The
+  // rest of the slot still scrolls the page and still opens the picker. Near the top or bottom edge the page
+  // scrolls by itself, to reach the other week. "Mover o intercambiar" in the picker is the fallback for both.
 
   _slotAt(x, y) {
     const el = this.shadowRoot.elementFromPoint(x, y)?.closest?.('[data-a="slot"]');
@@ -141,12 +171,38 @@ class HomeApiCard extends HTMLElement {
     this.shadowRoot.querySelectorAll(".drop-move, .drop-swap").forEach((n) => n.classList.remove("drop-move", "drop-swap"));
   }
 
+  _markDropTarget(x, y) {
+    const d = this._drag;
+    this._clearDropMarks();
+    const over = this._slotAt(x, y);
+    const plan = over && dropPlan(this._data.dias, d.src, over);
+    if (plan) over.el.classList.add(plan.kind === "swap" ? "drop-swap" : "drop-move");
+  }
+
+  /** The element that scrolls the dashboard: the first scrollable ancestor, crossing shadow roots. */
+  _findScroller() {
+    let n = this;
+    while (n) {
+      if (n instanceof Element) {
+        const oy = getComputedStyle(n).overflowY;
+        if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight + 1) return n;
+      }
+      n = n.parentElement || n.getRootNode?.().host || null;
+    }
+    return document.scrollingElement;
+  }
+
   _dragStart(e) {
-    if (e.pointerType !== "mouse" || e.button !== 0 || this._busy || this._picker || this._moving) return;
+    if (this._busy || this._picker || this._moving) return;
+    const mouse = e.pointerType === "mouse";
+    const onGrip = !!e.target.closest?.(".grip");
+    if (!onGrip && !(mouse && e.button === 0)) return;
     const el = e.target.closest?.('[data-a="slot"].filled');
     if (!el) return;
-    const d = { src: { fecha: el.dataset.fecha, momento: el.dataset.momento }, el, pointerId: e.pointerId,
-      x: e.clientX, y: e.clientY, active: false, ghost: null };
+    const scroller = this._findScroller();
+    const box = scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect();
+    const d = { src: { fecha: el.dataset.fecha, momento: el.dataset.momento }, el, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY,
+      x: e.clientX, y: e.clientY, active: false, ghost: null, scroller, top: Math.max(0, box.top), bottom: Math.min(innerHeight, box.bottom) };
     this._drag = d;
     const move = (ev) => this._dragMove(ev);
     const up = (ev) => {
@@ -163,32 +219,45 @@ class HomeApiCard extends HTMLElement {
   _dragMove(ev) {
     const d = this._drag;
     if (!d || ev.pointerId !== d.pointerId) return;
+    d.x = ev.clientX;
+    d.y = ev.clientY;
     if (!d.active) {
-      if (!isDrag(ev.clientX - d.x, ev.clientY - d.y)) return;
+      if (!isDrag(d.x - d.x0, d.y - d.y0)) return;
       d.active = true;
       d.el.classList.add("dragging");
       d.ghost = document.createElement("div");
       d.ghost.className = "drag-ghost";
-      d.ghost.textContent = d.el.textContent.replace(/^\s*(Comida|Cena)/, "").trim();
+      d.ghost.textContent = this._data.dias.find((x) => x.fecha === d.src.fecha)?.[d.src.momento]?.nombre ?? "";
       this.shadowRoot.appendChild(d.ghost);
+      this._scrollRaf = requestAnimationFrame(() => this._autoScroll());
     }
-    d.ghost.style.left = `${ev.clientX}px`;
-    d.ghost.style.top = `${ev.clientY}px`;
-    this._clearDropMarks();
-    const over = this._slotAt(ev.clientX, ev.clientY);
-    const plan = over && dropPlan(this._data.dias, d.src, over);
-    if (plan) over.el.classList.add(plan.kind === "swap" ? "drop-swap" : "drop-move");
+    d.ghost.style.left = `${d.x}px`;
+    d.ghost.style.top = `${d.y}px`;
+    this._markDropTarget(d.x, d.y);
+  }
+
+  _autoScroll() {
+    const d = this._drag;
+    if (!d?.active) return;
+    const dy = edgeScrollSpeed(d.y, d.top, d.bottom);
+    if (dy) {
+      d.scroller.scrollTop += dy;
+      this._markDropTarget(d.x, d.y); // the slot under the finger changed although the finger did not move
+    }
+    this._scrollRaf = requestAnimationFrame(() => this._autoScroll());
   }
 
   async _dragEnd(ev) {
     const d = this._drag;
     this._drag = null;
-    if (!d || !d.active) return; // a plain click: the click handler opens the picker
+    if (!d || !d.active) return; // a plain click or tap: the click handler opens the picker
+    cancelAnimationFrame(this._scrollRaf);
     this._suppressClick = true; // the click that follows a drag must not open the picker
     setTimeout(() => (this._suppressClick = false), 0);
     d.ghost?.remove();
     d.el.classList.remove("dragging");
     this._clearDropMarks();
+    if (this._dirty) { this._dirty = false; this._render(); } // an update that arrived during the drag
     const dst = ev.type === "pointercancel" ? null : this._slotAt(ev.clientX, ev.clientY);
     if (dst && dropPlan(this._data.dias, d.src, dst)) await this._moveSlots(d.src, dst);
   }
@@ -376,6 +445,7 @@ class HomeApiCard extends HTMLElement {
 
   _render({ keepFocus } = {}) {
     if (!this._config) return;
+    if (this._drag?.active) { this._dirty = true; return; } // rebuilding now would drop the slot being dragged
     const data = this._data;
     const body = !data
       ? `<div class="banner error">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</div>`
@@ -403,7 +473,7 @@ class HomeApiCard extends HTMLElement {
     const isSource = this._moving && this._moving.fecha === day.fecha && this._moving.momento === key;
     const empty = this._moving ? "Mover aquí" : "+ Añadir";
     return `<button class="slot ${meal ? "filled" : ""} ${isSource ? "moving" : ""}" data-a="slot" data-fecha="${day.fecha}" data-momento="${key}"
-      ${this._busy ? "disabled" : ""}><small>${label}</small>${meal ? esc(meal.nombre) : empty}</button>`;
+      ${this._busy ? "disabled" : ""}><small>${label}</small>${meal ? esc(meal.nombre) : empty}${meal ? '<span class="grip" aria-hidden="true"></span>' : ""}</button>`;
   }
 
   _renderMenu(data) {
@@ -413,7 +483,7 @@ class HomeApiCard extends HTMLElement {
     if (this._moving && !moving) this._moving = null; // the meal is gone (changed elsewhere): leave move mode
     const hint = moving
       ? `<div class="banner moving" role="status"><span>Moviendo «${esc(moving.nombre)}»: toca el hueco de destino. Si tiene plato, se intercambian.</span><button class="btn ghost" data-a="cancel-move">Cancelar</button></div>`
-      : `<p class="hint">Toca un hueco para elegir plato, o para moverlo o intercambiarlo. Con el ratón también puedes arrastrarlo.</p>`;
+      : `<p class="hint">Toca un hueco para elegir plato. Arrastra un plato a otro hueco para moverlo o intercambiarlo (con el ratón, desde cualquier punto; en el móvil, desde el asa de la derecha).</p>`;
     return hint + weeksOf(data.dias)
       .map((week, i) => {
         const stats = weekStats(week, data.hoy);

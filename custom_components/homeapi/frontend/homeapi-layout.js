@@ -70,6 +70,16 @@ export function isDrag(dx, dy, threshold = 8) {
   return Math.hypot(dx, dy) >= threshold;
 }
 
+/**
+ * Pixels to scroll per frame while a drag is near the top or bottom edge of the scrolling area (0 in the middle).
+ * The closer to the edge (or past it), the faster, up to `max`.
+ */
+export function edgeScrollSpeed(y, top, bottom, zone = 72, max = 16) {
+  if (y < top + zone) return -Math.round(max * Math.min(1, (top + zone - y) / zone));
+  if (y > bottom - zone) return Math.round(max * Math.min(1, (y - (bottom - zone)) / zone));
+  return 0;
+}
+
 /** "Hay 5 días sin planificar" / "Semana completa". */
 export function weekSummaryText(resumen) {
   const empty = resumen.dias_vacios.length;
