@@ -94,3 +94,11 @@ async def test_menu_is_filtered_by_month_and_year(api):
 async def test_unknown_slot_is_refused(api):
     with pytest.raises(ValueError):
         await api.client.set_slot(date(2026, 12, 14), "brunch", 1)
+
+
+async def test_set_slot_with_an_unknown_meal_is_a_404_and_writes_nothing(api):
+    with pytest.raises(ApiError) as err:
+        await api.client.set_slot(date(2026, 12, 14), LUNCH, 999)
+    assert err.value.status == 404
+    assert "Comida no encontrada" in str(err.value)
+    assert api.menu == {}

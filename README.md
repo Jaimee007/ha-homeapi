@@ -53,6 +53,7 @@ The data is polled every 5 minutes and right after every change made through a s
 |---|---|
 | `homeapi.asignar_plato` | `fecha`, `momento` (`comida` / `cena`), `plato_id` |
 | `homeapi.quitar_plato` | `fecha`, `momento` |
+| `homeapi.mover_plato` | `fecha`, `momento`, `fecha_destino`, `momento_destino`; moves the meal, or swaps the two when the destination is taken |
 | `homeapi.crear_plato` | `nombre`, optional `categorias` (ids), `ingredientes` (`[{ingredient_id, spec}]`), `pasos` |
 | `homeapi.editar_plato` | `plato_id` plus any field of `crear_plato`; only the given ones change |
 | `homeapi.borrar_plato` | `plato_id` |

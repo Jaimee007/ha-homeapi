@@ -52,6 +52,24 @@ export function weekStats(week, hoy) {
   };
 }
 
+/**
+ * What dropping slot `src` on slot `dst` does, or null when nothing should happen.
+ * `src` and `dst` are { fecha, momento }. Dropping on an empty slot moves; on a filled one it swaps.
+ */
+export function dropPlan(dias, src, dst) {
+  if (!src || !dst || (src.fecha === dst.fecha && src.momento === dst.momento)) return null;
+  const at = (s) => dias.find((d) => d.fecha === s.fecha)?.[s.momento] ?? null;
+  const moving = at(src);
+  if (!moving) return null; // nothing to carry
+  const target = at(dst);
+  return { moving, target, kind: target ? "swap" : "move" };
+}
+
+/** True once a pointer has travelled far enough from where it went down to count as a drag, not a tap. */
+export function isDrag(dx, dy, threshold = 8) {
+  return Math.hypot(dx, dy) >= threshold;
+}
+
 /** "Hay 5 días sin planificar" / "Semana completa". */
 export function weekSummaryText(resumen) {
   const empty = resumen.dias_vacios.length;

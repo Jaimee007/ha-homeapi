@@ -53,6 +53,12 @@ def week_summary(menu: dict[date, DayMenu], today: date) -> WeekSummary:
     return WeekSummary(start=start, assigned=assigned, total=14, empty_days=empty)
 
 
+def slot_meal_id(entry: DayMenu | None, slot: str) -> int | None:
+    """The id of the meal in one slot of a day's row, or None when the row or the slot is empty."""
+    meal = entry.slot(slot) if entry else None
+    return meal.id if meal else None
+
+
 def merge_slot(entry: DayMenu | None, slot: str, meal_id: int | None) -> tuple[int | None, int | None]:
     """The (lunch_id, dinner_id) to send so changing one slot keeps the other one as it is.
 

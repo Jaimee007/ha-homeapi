@@ -14,7 +14,7 @@ from typing import Any
 
 import aiohttp
 
-from .menu import merge_slot
+from .menu import merge_slot, slot_meal_id
 from .models import (
     DINNER,
     LUNCH,
@@ -145,20 +145,58 @@ class HomeApiClient:
         rows = await self._request("GET", "/daily-menu/", params={"mes": month, "año": year})
         return [_parsed(parse_day_menu, r) for r in rows]
 
-    async def set_slot(self, day: date, slot: str, meal_id: int | None) -> DayMenu:
-        """Put a meal (or None to clear) in the lunch or dinner of a day, keeping the other slot.
+    async def _entry(self, day: date) -> DayMenu | None:
+        """The row of a day, looked up fresh from the API: another client (the old web page) may have changed it."""
+        return next((e for e in await self.menu(day.year, day.month) if e.day == day), None)
 
-        Looked up fresh from the API, not from a cache: another client (the old web page) may have changed the day.
-        """
-        if slot not in (LUNCH, DINNER):
-            raise ValueError(f"unknown slot {slot!r}")
-        entry = next((e for e in await self.menu(day.year, day.month) if e.day == day), None)
-        lunch_id, dinner_id = merge_slot(entry, slot, meal_id)
+    async def _write_day(self, day: date, entry: DayMenu | None, lunch_id: int | None, dinner_id: int | None) -> DayMenu:
+        """Create the day's row, or replace both of its meal ids (the API's PUT always writes both)."""
         body = {"meal_lunch_id": lunch_id, "meal_dinner_id": dinner_id}
         if entry is None:
             body.update({"mes": day.month, "año": day.year, "dia": day.day})
             return _parsed(parse_day_menu, await self._request("POST", "/daily-menu/", json=body))
         return _parsed(parse_day_menu, await self._request("PUT", f"/daily-menu/{entry.id}", json=body))
+
+    async def set_slot(self, day: date, slot: str, meal_id: int | None) -> DayMenu:
+        """Put a meal (or None to clear) in the lunch or dinner of a day, keeping the other slot."""
+        if slot not in (LUNCH, DINNER):
+            raise ValueError(f"unknown slot {slot!r}")
+        if meal_id is not None:
+            # The API answers HTTP 500 to a meal id that does not exist; this gives "Comida no encontrada" (404).
+            await self._request("GET", f"/meals/{meal_id}")
+        entry = await self._entry(day)
+        lunch_id, dinner_id = merge_slot(entry, slot, meal_id)
+        return await self._write_day(day, entry, lunch_id, dinner_id)
+
+    async def swap_slots(self, src_day: date, src_slot: str, dst_day: date, dst_slot: str) -> None:
+        """Swap the meals of two slots; when the destination is empty this is a move.
+
+        Two different days are two writes: if the second fails the first is undone, so a meal is never lost.
+        """
+        for slot in (src_slot, dst_slot):
+            if slot not in (LUNCH, DINNER):
+                raise ValueError(f"unknown slot {slot!r}")
+        if (src_day, src_slot) == (dst_day, dst_slot):
+            return
+        src_entry = await self._entry(src_day)
+        dst_entry = src_entry if dst_day == src_day else await self._entry(dst_day)
+        a, b = slot_meal_id(src_entry, src_slot), slot_meal_id(dst_entry, dst_slot)
+        if a is None and b is None:
+            return
+        if src_day == dst_day:
+            ids = {LUNCH: slot_meal_id(src_entry, LUNCH), DINNER: slot_meal_id(src_entry, DINNER)}
+            ids[src_slot], ids[dst_slot] = b, a
+            await self._write_day(src_day, src_entry, ids[LUNCH], ids[DINNER])
+            return
+        written = await self._write_day(src_day, src_entry, *merge_slot(src_entry, src_slot, b))
+        try:
+            await self._write_day(dst_day, dst_entry, *merge_slot(dst_entry, dst_slot, a))
+        except ApiError:
+            try:
+                await self._write_day(src_day, written, *merge_slot(written, src_slot, a))
+            except ApiError:
+                pass  # best effort: the original error is the one worth reporting
+            raise
 
 
 async def _error_detail(resp: aiohttp.ClientResponse) -> str:

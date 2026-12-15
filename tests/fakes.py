@@ -23,6 +23,7 @@ class FakeHomeApi:
         }
         self.menu: dict[int, dict] = {}
         self.calls: list[tuple[str, str]] = []
+        self.fail_put: set[int] = set()  # ids of menu rows whose PUT answers 500
         self._next = {"meal": 3, "menu": 1, "category": 3}
 
     # helpers
@@ -63,6 +64,7 @@ class FakeHomeApi:
         r.add_get("/ingredients/", self.list_ingredients)
         r.add_post("/ingredients/", self.create_ingredient)
         r.add_get("/meals/", self.list_meals)
+        r.add_get("/meals/{id}", self.get_meal)
         r.add_post("/meals/", self.create_meal)
         r.add_put("/meals/{id}", self.update_meal)
         r.add_delete("/meals/{id}", self.delete_meal)
@@ -83,6 +85,12 @@ class FakeHomeApi:
         ing = {"id": len(self.ingredients) + 1, "nombre": body["nombre"]}
         self.ingredients.append(ing)
         return web.json_response(ing, status=201)
+
+    async def get_meal(self, req):
+        meal = self.meals.get(int(req.match_info["id"]))
+        if meal is None:
+            return web.json_response({"detail": "Comida no encontrada"}, status=404)
+        return web.json_response(meal)
 
     async def list_meals(self, req):
         return web.json_response(list(self.meals.values()))
@@ -152,6 +160,8 @@ class FakeHomeApi:
         row = self.menu.get(int(req.match_info["id"]))
         if row is None:
             return web.json_response({"detail": "Menú no encontrado"}, status=404)
+        if row["id"] in self.fail_put:
+            return web.json_response({"detail": "boom"}, status=500)
         body = await req.json()
         row["meal_lunch_id"] = body.get("meal_lunch_id")
         row["meal_dinner_id"] = body.get("meal_dinner_id")

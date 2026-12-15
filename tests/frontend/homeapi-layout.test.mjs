@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   dayParts,
+  dropPlan,
   esc,
+  isDrag,
   filterMeals,
   ingredientLines,
   parseIngredientLines,
@@ -83,6 +85,27 @@ test("weekStats counts the meals and only lists empty days from today on", () =>
   assert.equal(s.total, 14);
   assert.deepEqual(s.dias_vacios, ["2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"]);
   assert.equal(weekStats(DEC.map((f) => mk(f)), "2026-12-01").dias_vacios.length, 7); // a week still to come
+});
+
+test("dropPlan moves onto an empty slot, swaps onto a filled one, and ignores the rest", () => {
+  const dias = [
+    { fecha: "2026-12-14", comida: { id: 1, nombre: "A" }, cena: null },
+    { fecha: "2026-12-15", comida: { id: 2, nombre: "B" }, cena: null },
+  ];
+  const at = (fecha, momento) => ({ fecha, momento });
+  assert.equal(dropPlan(dias, at("2026-12-14", "comida"), at("2026-12-14", "cena")).kind, "move");
+  assert.equal(dropPlan(dias, at("2026-12-14", "comida"), at("2026-12-15", "comida")).kind, "swap");
+  assert.equal(dropPlan(dias, at("2026-12-14", "comida"), at("2026-12-15", "comida")).target.id, 2);
+  assert.equal(dropPlan(dias, at("2026-12-14", "comida"), at("2026-12-14", "comida")), null); // same slot
+  assert.equal(dropPlan(dias, at("2026-12-14", "cena"), at("2026-12-15", "cena")), null); // nothing to carry
+  assert.equal(dropPlan(dias, null, at("2026-12-15", "cena")), null);
+  assert.equal(dropPlan(dias, at("2026-12-14", "comida"), at("2027-01-01", "cena")).kind, "move"); // day off the grid
+});
+
+test("isDrag tells a tap from a drag", () => {
+  assert.equal(isDrag(2, 3), false);
+  assert.equal(isDrag(6, 6), true);
+  assert.equal(isDrag(0, 8), true);
 });
 
 test("esc neutralises markup", () => {

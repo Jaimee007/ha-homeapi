@@ -10,7 +10,7 @@
 // Sibling modules are imported with this module's own query string (the integration serves
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
-const { dayParts, esc, filterMeals, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
+const { dayParts, dropPlan, esc, filterMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
   await import(`./homeapi-layout.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
@@ -45,6 +45,15 @@ const STYLE = `
   .week-head .summary { margin: 0 0 0 auto; }
   .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
   .day.past { opacity: .5; }
+  /* Dragging: a filled slot can be picked up (mouse, or press and move on a touch screen). */
+  .slot.filled { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .slot.dragging { opacity: .35; }
+  .slot.drop-move { border-color: var(--hg-ok); border-style: solid; background: rgba(80, 161, 79, .18); }
+  .slot.drop-swap { border-color: var(--hg-warn); border-style: solid; background: rgba(255, 198, 64, .16); }
+  .ghost { position: fixed; z-index: 9999; pointer-events: none; padding: 8px 12px; border-radius: 12px; max-width: 14rem;
+    font-size: .85rem; font-weight: 600; color: #fff; background: rgba(0, 0, 0, .75); backdrop-filter: blur(8px);
+    border: 1.5px solid var(--primary-color); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); transform: translate(-50%, -120%); }
+  .hint { color: var(--secondary-text-color); font-size: .8rem; margin: -4px 0 10px; }
   .day { border: 1px solid var(--hg-line); border-radius: 14px; padding: 8px; display: flex;
     flex-direction: column; gap: 6px; min-width: 0; background: rgba(0, 0, 0, .18); backdrop-filter: blur(6px); }
   .day.today { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color) inset; }
@@ -105,6 +114,91 @@ class HomeApiCard extends HTMLElement {
     const root = this.shadowRoot;
     root.addEventListener("click", (e) => this._onClick(e));
     root.addEventListener("input", (e) => this._onInput(e));
+    root.addEventListener("pointerdown", (e) => this._dragStart(e));
+    // A long press on a touch screen opens the browser's context menu; here it starts a drag.
+    root.addEventListener("contextmenu", (e) => { if (e.target.closest?.('[data-a="slot"].filled')) e.preventDefault(); });
+    this._drag = null; // { src, pointerId, x, y, active, ghost, overKey }
+    this._suppressClick = false;
+  }
+
+  // Drag and drop ---------------------------------------------------------------------------------------------
+  // Pointer events, not the HTML5 drag API: that one does not exist on touch screens. A mouse starts a drag after
+  // 8 px of movement; a finger after a half-second press, so scrolling the page with a swipe still works.
+
+  _slotAt(x, y) {
+    const el = this.shadowRoot.elementFromPoint(x, y)?.closest?.('[data-a="slot"]');
+    return el ? { fecha: el.dataset.fecha, momento: el.dataset.momento, el } : null;
+  }
+
+  _dragStart(e) {
+    const el = e.target.closest?.('[data-a="slot"].filled');
+    if (!el || this._busy || this._picker || e.button > 0) return;
+    const d = { src: { fecha: el.dataset.fecha, momento: el.dataset.momento }, el, pointerId: e.pointerId,
+      x: e.clientX, y: e.clientY, active: false, ghost: null, over: null, timer: null, touch: e.pointerType !== "mouse" };
+    this._drag = d;
+    const move = (ev) => this._dragMove(ev);
+    // Once the drag is active the page must not scroll under the finger, or the browser cancels the gesture.
+    // It has to be a non-passive touchmove listener: touch-action cannot change after the touch has started.
+    const block = (ev) => { if (this._drag?.active && ev.cancelable) ev.preventDefault(); };
+    const up = (ev) => {
+      window.removeEventListener("touchmove", block);
+      this._dragEnd(ev, move, up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("touchmove", block, { passive: false });
+    if (d.touch) d.timer = setTimeout(() => this._dragActivate(d, d.x, d.y), 450);
+  }
+
+  _dragActivate(d, x, y) {
+    if (this._drag !== d || d.active) return;
+    d.active = true;
+    d.el.classList.add("dragging");
+    const name = d.el.textContent.replace(/^\s*(Comida|Cena)/, "").trim();
+    d.ghost = document.createElement("div");
+    d.ghost.className = "ghost";
+    d.ghost.textContent = name;
+    this.shadowRoot.appendChild(d.ghost);
+    navigator.vibrate?.(15);
+    this._dragMove({ clientX: x, clientY: y, pointerId: d.pointerId });
+  }
+
+  _dragMove(ev) {
+    const d = this._drag;
+    if (!d || ev.pointerId !== d.pointerId) return;
+    if (!d.active) {
+      if (!isDrag(ev.clientX - d.x, ev.clientY - d.y)) return;
+      if (d.touch) { clearTimeout(d.timer); this._drag = null; return; } // a swipe: let the page scroll
+      this._dragActivate(d, ev.clientX, ev.clientY);
+    }
+    if (ev.cancelable) ev.preventDefault?.();
+    d.ghost.style.left = `${ev.clientX}px`;
+    d.ghost.style.top = `${ev.clientY}px`;
+    this.shadowRoot.querySelectorAll(".drop-move, .drop-swap").forEach((n) => n.classList.remove("drop-move", "drop-swap"));
+    const over = this._slotAt(ev.clientX, ev.clientY);
+    d.over = over;
+    const plan = over && dropPlan(this._data.dias, d.src, over);
+    if (plan) over.el.classList.add(plan.kind === "swap" ? "drop-swap" : "drop-move");
+  }
+
+  async _dragEnd(ev, move, up) {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    const d = this._drag;
+    this._drag = null;
+    if (!d) return;
+    clearTimeout(d.timer);
+    if (!d.active) return; // a plain tap: the click handler opens the picker
+    this._suppressClick = true; // the click that follows a drag must not open the picker
+    setTimeout(() => (this._suppressClick = false), 0);
+    d.ghost?.remove();
+    d.el.classList.remove("dragging");
+    this.shadowRoot.querySelectorAll(".drop-move, .drop-swap").forEach((n) => n.classList.remove("drop-move", "drop-swap"));
+    const dst = ev.type === "pointercancel" ? null : this._slotAt(ev.clientX, ev.clientY);
+    if (!dst || !dropPlan(this._data.dias, d.src, dst)) return;
+    await this._call("mover_plato", { fecha: d.src.fecha, momento: d.src.momento, fecha_destino: dst.fecha, momento_destino: dst.momento });
   }
 
   setConfig(config) {
@@ -165,6 +259,7 @@ class HomeApiCard extends HTMLElement {
   }
 
   async _onClick(e) {
+    if (this._suppressClick) return;
     const el = e.target.closest("[data-a]");
     if (!el || this._busy) return;
     const { a, fecha, momento, id, cat } = el.dataset;
@@ -300,7 +395,8 @@ class HomeApiCard extends HTMLElement {
   _renderMenu(data) {
     if (this._picker) return this._renderPicker(data);
     // One block per week, each with its own name, date range and summary, so it is clear where a week ends.
-    return weeksOf(data.dias)
+    const hint = `<p class="hint">Toca un hueco para elegir plato. Arrastra un plato a otro hueco para moverlo o intercambiarlo (en el móvil, mantén pulsado y arrastra).</p>`;
+    return hint + weeksOf(data.dias)
       .map((week, i) => {
         const stats = weekStats(week, data.hoy);
         const tone = stats.asignadas === stats.total ? "ok" : stats.dias_vacios.length ? "warn" : "";

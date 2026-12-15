@@ -26,6 +26,7 @@ from .const import CONF_API_KEY, CONF_URL, DOMAIN
 from .coordinator import HomeApiCoordinator
 from .logic.client import ApiError, HomeApiClient
 from .logic.models import slot_from_name
+from .logic.service import dispatch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +47,14 @@ SERVICES: dict[str, vol.Schema] = {
         {vol.Required("fecha"): cv.date, vol.Required("momento"): SLOT, vol.Required("plato_id"): vol.Coerce(int)}
     ),
     "quitar_plato": vol.Schema({vol.Required("fecha"): cv.date, vol.Required("momento"): SLOT}),
+    "mover_plato": vol.Schema(
+        {
+            vol.Required("fecha"): cv.date,
+            vol.Required("momento"): SLOT,
+            vol.Required("fecha_destino"): cv.date,
+            vol.Required("momento_destino"): SLOT,
+        }
+    ),
     "crear_plato": vol.Schema(
         {
             vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1)),
@@ -78,47 +87,16 @@ def _coordinator(hass: HomeAssistant) -> HomeApiCoordinator:
     raise HomeAssistantError(NOT_SET_UP)
 
 
-async def _write(hass: HomeAssistant, call: ServiceCall) -> dict | None:
+async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
     """Run one service against the API, then refresh so the entities and the card show the change."""
     coordinator = _coordinator(hass)
-    client, data = coordinator.client, call.data
     try:
-        result = await _dispatch(client, call.service, data)
+        result = await dispatch(coordinator.client, call.service, call.data)
     except (ApiError, ValueError) as err:
         # The API's own text ("Comida no encontrada") reaches the user; the key is never in it.
         raise HomeAssistantError(str(err)) from err
     await coordinator.async_request_refresh()
     return result
-
-
-async def _dispatch(client: HomeApiClient, service: str, data) -> dict | None:
-    match service:
-        case "asignar_plato":
-            await client.set_slot(data["fecha"], data["momento"], data["plato_id"])
-        case "quitar_plato":
-            await client.set_slot(data["fecha"], data["momento"], None)
-        case "crear_plato":
-            meal = await client.create_meal(
-                data["nombre"], data.get("categorias"), data.get("ingredientes"), data.get("pasos")
-            )
-            return {"plato_id": meal.id}
-        case "editar_plato":
-            await client.update_meal(
-                data["plato_id"],
-                nombre=data.get("nombre"),
-                category_ids=data.get("categorias"),
-                ingredients=data.get("ingredientes"),
-                steps=data.get("pasos"),
-            )
-        case "borrar_plato":
-            await client.delete_meal(data["plato_id"])
-        case "crear_categoria":
-            return {"categoria_id": (await client.create_category(data["nombre"])).id}
-        case "borrar_categoria":
-            await client.delete_category(data["categoria_id"])
-        case "crear_ingrediente":
-            return {"ingrediente_id": (await client.create_ingredient(data["nombre"])).id}
-    return None
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

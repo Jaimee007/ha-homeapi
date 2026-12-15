@@ -65,3 +65,21 @@ crear_ingrediente:
     nombre:
       required: true
       selector: {text: {}}
+mover_plato:
+  fields:
+    fecha:
+      required: true
+      selector: {date: {}}
+    momento:
+      required: true
+      selector:
+        select:
+          options: [comida, cena]
+    fecha_destino:
+      required: true
+      selector: {date: {}}
+    momento_destino:
+      required: true
+      selector:
+        select:
+          options: [comida, cena]
