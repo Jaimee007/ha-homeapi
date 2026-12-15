@@ -21,6 +21,7 @@ const STYLE = `
     /* Same look as the dashboard's own chips and cards (Frosted Glass Dark): translucent surfaces, blur, 18px cards. */
     --hg-glass: var(--secondary-background-color, rgba(2, 6, 11, .5));
     --hg-line: var(--divider-color, rgba(90, 111, 128, .28));
+    --hg-tint: color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
     --hg-ok: #50A14F; --hg-warn: #ffc640; --hg-bad: #e45649; }
   ha-card { padding: 16px; overflow: hidden; box-sizing: border-box; max-width: 100%; }
   .head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -30,8 +31,8 @@ const STYLE = `
   .tabs button { border: 0; background: transparent; color: var(--primary-text-color); padding: 7px 12px; white-space: nowrap;
     border-radius: 999px; cursor: pointer; font: inherit; }
   .tabs button[aria-selected="true"] { background: #4f8fc0; color: #fff; font-weight: 700; }
-  .summary { display: inline-block; font-size: 12px; font-weight: 700; color: #fff; padding: 6px 12px;
-    border-radius: 16px; margin-bottom: 12px; background: rgba(0, 0, 0, .35); backdrop-filter: blur(6px);
+  .summary { display: inline-block; font-size: 12px; font-weight: 700; color: var(--primary-text-color); padding: 6px 12px;
+    border-radius: 16px; margin-bottom: 12px; background: var(--hg-tint); backdrop-filter: blur(6px);
     border: 1.5px solid var(--hg-line); }
   .summary.ok { border-color: var(--hg-ok); }
   .summary.warn { border-color: var(--hg-warn); }
@@ -66,7 +67,7 @@ const STYLE = `
     border: 1.5px solid var(--primary-color); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); transform: translate(-50%, -120%); }
   .hint { color: var(--secondary-text-color); font-size: .8rem; margin: -4px 0 10px; }
   .day { border: 1px solid var(--hg-line); border-radius: 14px; padding: 8px; display: flex;
-    flex-direction: column; gap: 6px; min-width: 0; background: rgba(0, 0, 0, .18); backdrop-filter: blur(6px); }
+    flex-direction: column; gap: 6px; min-width: 0; background: color-mix(in srgb, var(--primary-text-color, #fff) 5%, transparent); backdrop-filter: blur(6px); }
   .day.today { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color) inset; }
   .day .when { font-size: .8rem; color: var(--secondary-text-color); display: flex; justify-content: space-between; }
   .day.today .when { color: var(--primary-color); font-weight: 600; }
@@ -79,7 +80,7 @@ const STYLE = `
   .slot:hover, .slot:focus-visible { border-color: var(--primary-color); outline: none; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   input[type=text], textarea, select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color);
-    background: var(--card-background-color); color: var(--primary-text-color); box-sizing: border-box; }
+    background: var(--hg-tint); color: var(--primary-text-color); box-sizing: border-box; }
   input[type=text], textarea { width: 100%; }
   .row input[type=text] { flex: 1 1 14rem; min-width: 0; width: auto; }
   .row .btn { flex: 0 0 auto; }
@@ -91,7 +92,7 @@ const STYLE = `
   .btn:hover:not([disabled]) { filter: brightness(1.12); }
   .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   button.btn.ghost, button.btn { font-family: inherit; }
-  .btn.ghost { background: rgba(0, 0, 0, .35); color: #fff !important; border-color: rgba(234, 235, 238, .55); text-shadow: none; }
+  .btn.ghost { background: var(--hg-tint); color: var(--primary-text-color) !important; border-color: var(--primary-text-color); text-shadow: none; }
   .btn.danger { background: #c8485b; color: #fff; }
   .btn[disabled] { opacity: .5; cursor: default; }
   .list { display: flex; flex-direction: column; gap: 6px; }
@@ -101,9 +102,9 @@ const STYLE = `
   .item .btn { flex: 0 0 auto; }
   .item .meta { color: var(--secondary-text-color); font-size: .8rem; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-  .chip { border: 1.5px solid var(--hg-line); background: rgba(0, 0, 0, .35); color: #fff; backdrop-filter: blur(6px);
+  .chip { border: 1.5px solid var(--hg-line); background: var(--hg-tint); color: var(--primary-text-color); backdrop-filter: blur(6px);
     border-radius: 16px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
-  .chip[aria-pressed="true"] { background: #4f8fc0; color: #fff; border-color: #fff; }
+  .chip[aria-pressed="true"] { background: #4f8fc0; color: #fff; border-color: #4f8fc0; }
   .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; background: var(--secondary-background-color); }
   .banner.error { background: var(--error-color, #db4437); color: #fff; }
   .empty { color: var(--secondary-text-color); padding: 16px 0; text-align: center; }
