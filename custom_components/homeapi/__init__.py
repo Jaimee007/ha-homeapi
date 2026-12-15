@@ -95,7 +95,9 @@ async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
     except (ApiError, ValueError) as err:
         # The API's own text ("Comida no encontrada") reaches the user; the key is never in it.
         raise HomeAssistantError(str(err)) from err
-    await coordinator.async_request_refresh()
+    # `async_refresh`, not `async_request_refresh`: the latter is debounced (10 s cooldown), so a second change made
+    # within 10 s of the first showed up on the card only after the cooldown.
+    await coordinator.async_refresh()
     return result
 
 
