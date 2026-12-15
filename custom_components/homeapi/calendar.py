@@ -33,6 +33,7 @@ class MenuCalendar(CoordinatorEntity[HomeApiCoordinator], CalendarEntity):
     def __init__(self, coordinator: HomeApiCoordinator) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{DOMAIN}_menu"
+        self.entity_id = "calendar.homeapi_menu"  # pinned, not derived from the name
 
     def _events(self) -> list[CalendarEvent]:
         events = []

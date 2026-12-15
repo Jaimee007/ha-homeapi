@@ -18,6 +18,18 @@ from .logic.models import DINNER, LUNCH
 from .logic.serialize import snapshot_attributes
 
 
+# unique-id key -> object id of the entity id (`sensor.<object id>`). They match what the names used to generate.
+ENTITY_IDS = {
+    "comida_hoy": "homeapi_comida_de_hoy",
+    "cena_hoy": "homeapi_cena_de_hoy",
+    "comida_manana": "homeapi_comida_de_manana",
+    "cena_manana": "homeapi_cena_de_manana",
+    "platos": "homeapi_platos",
+    "categorias": "homeapi_categorias",
+    "datos": "homeapi_datos",
+}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: HomeApiCoordinator = entry.runtime_data
     async_add_entities(
@@ -34,7 +46,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 
 
 class _Base(CoordinatorEntity[HomeApiCoordinator], SensorEntity):
-    # No device, so the name carries the prefix: "HomeAPI datos" becomes `sensor.homeapi_datos`.
+    # No device, so the name carries the prefix. The entity id is pinned below instead of being derived from the
+    # (translatable, editable) name, so dashboards and automations can rely on it.
     _attr_has_entity_name = False
 
     def __init__(self, coordinator: HomeApiCoordinator, key: str, name: str, icon: str) -> None:
@@ -42,6 +55,7 @@ class _Base(CoordinatorEntity[HomeApiCoordinator], SensorEntity):
         self._attr_unique_id = f"{DOMAIN}_{key}"
         self._attr_name = f"HomeAPI {name}"
         self._attr_icon = icon
+        self.entity_id = f"sensor.{ENTITY_IDS[key]}"
 
 
 class MealSensor(_Base):
