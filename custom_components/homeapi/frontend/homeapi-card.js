@@ -414,7 +414,7 @@ class HomeApiCard extends HTMLElement {
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
     if (f === "q" || f === "qi" || f === "qing") this._render({ keepFocus: f });
-    if (f === "qimg") this._render({ keepFocus: "qimg" });
+    if (f === "qimg") return this._updateImageGrid(); // not a full render: rebuilding the text box closes the phone keyboard
   }
 
   async _onClick(e) {
@@ -789,6 +789,22 @@ class HomeApiCard extends HTMLElement {
   _renderImagePicker(data) {
     const ing = data.ingredientes.find((i) => i.id === this._imgFor);
     if (!ing) return "";
+    return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
+        <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
+          ${ing.imagen ? `<button class="btn ghost" data-a="img-set" data-file="">Quitar</button>` : ""}
+          <button class="btn ghost" data-a="img-close">Cerrar</button></div>
+        <input type="text" data-f="qimg" placeholder="Escribe para filtrar o desplázate por todas" value="${esc(this._form.qimg || "")}" />
+        <div class="meta" data-count>${this._imageCount()}</div>
+        <div class="imgs" data-grid>${this._imageCells(ing)}</div></div>`;
+  }
+
+  _imageCount() {
+    const found = filterIngredients(this._imgAll, this._form.qimg || "").length;
+    return found === this._imgAll.length ? `${found} imágenes` : `${found} de ${this._imgAll.length}`;
+  }
+
+  /** The grid of pictures that match the search text, for the ingredient `ing`. */
+  _imageCells(ing) {
     const found = filterIngredients(this._imgAll, this._form.qimg || "");
     const cells = found
       .map((r) => `<button data-a="img-set" data-file="${esc(r.imagen)}" aria-pressed="${r.imagen === ing.imagen}" title="${esc(r.nombre)}">
@@ -797,13 +813,17 @@ class HomeApiCard extends HTMLElement {
     const none = this._imgAll.length
       ? "Ninguna imagen coincide."
       : "Aún no hay imágenes: pulsa «Descargar imágenes de Bring!» (también puedes dejar tus PNG en www/homeapi/items/).";
-    return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
-        <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
-          ${ing.imagen ? `<button class="btn ghost" data-a="img-set" data-file="">Quitar</button>` : ""}
-          <button class="btn ghost" data-a="img-close">Cerrar</button></div>
-        <input type="text" data-f="qimg" placeholder="Escribe para filtrar o desplázate por todas" value="${esc(this._form.qimg || "")}" />
-        <div class="meta">${found.length === this._imgAll.length ? `${found.length} imágenes` : `${found.length} de ${this._imgAll.length}`}</div>
-        <div class="imgs">${cells || `<span class="meta">${none}</span>`}</div></div>`;
+    return cells || `<span class="meta">${none}</span>`;
+  }
+
+  /** Typing in the picture search: replace only the grid and the counter, so the text box keeps focus and the keyboard. */
+  _updateImageGrid() {
+    const ing = this._data?.ingredientes.find((i) => i.id === this._imgFor);
+    const grid = this.shadowRoot.querySelector("[data-grid]");
+    if (!ing || !grid) return this._render({ keepFocus: "qimg" });
+    grid.innerHTML = this._imageCells(ing);
+    grid.scrollTop = 0;
+    this.shadowRoot.querySelector("[data-count]").textContent = this._imageCount();
   }
 
   _renderIngredients(data) {
