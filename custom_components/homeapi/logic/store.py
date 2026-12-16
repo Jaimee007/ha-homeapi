@@ -128,6 +128,15 @@ class StoreError(Exception):
     """A request the menu cannot honour (unknown id, duplicate name, ...). The message is shown to the user."""
 
 
+def path_inside(base: Path, name: str) -> Path:
+    """`name` (relative to `base`, or absolute) as a resolved path, which must lie inside `base`."""
+    base = Path(base).resolve()
+    path = (base / name).resolve()  # an absolute `name` replaces `base`; `..` and symlinks are resolved
+    if path != base and base not in path.parents:
+        raise StoreError(f"{path} está fuera de la carpeta de configuración ({base}). Copia el fichero dentro.")
+    return path
+
+
 def _clean(value: str | None) -> str | None:
     cleaned = (value or "").strip()
     return cleaned or None

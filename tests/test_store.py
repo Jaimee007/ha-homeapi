@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from logic.models import DINNER, LUNCH
-from logic.store import Store, StoreError
+from logic.store import Store, StoreError, path_inside
 
 DAY = date(2026, 12, 14)
 
@@ -251,3 +251,13 @@ async def test_the_real_copy_imports_with_the_numbers_of_the_api(store, tmp_path
     assert counts == {"meals": 59, "categories": 7, "ingredients": 47, "daily_menu": 94, "calendar_events": 117}
     snap = await store.snapshot([(2026, 12)])
     assert len(snap.meals) == 59 and len(snap.menu) > 0
+
+
+def test_the_import_path_must_stay_inside_the_config_folder(tmp_path):
+    base = tmp_path / "config"
+    (base / "homeapi").mkdir(parents=True)
+    assert path_inside(base, "homeapi/copia.db") == (base / "homeapi" / "copia.db").resolve()
+    assert path_inside(base, str(base / "homeapi" / "copia.db")) == (base / "homeapi" / "copia.db").resolve()
+    for outside in ("../secret.db", str(tmp_path / "other.db"), "homeapi/../../x.db"):
+        with pytest.raises(StoreError, match="fuera de la carpeta"):
+            path_inside(base, outside)

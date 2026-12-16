@@ -27,7 +27,7 @@ from .calendar_sync import CalendarWorker
 from .coordinator import HomeApiCoordinator
 from .image_service import download_images, search_images, set_image
 from .logic.bring import plan_bring
-from .logic.store import Store, StoreError
+from .logic.store import Store, StoreError, path_inside
 from .logic.models import slot_from_name
 from .logic.service import dispatch
 
@@ -150,10 +150,9 @@ async def _calendar_service(coordinator: HomeApiCoordinator, call: ServiceCall) 
 
 async def _import_database(hass: HomeAssistant, coordinator: HomeApiCoordinator, name: str, replace: bool) -> dict:
     """Bring in the database file of the old HomeAPI server. `name` is relative to the config folder, or absolute."""
-    path = Path(hass.config.path(name))
-    if not hass.config.is_allowed_path(str(path)):
-        raise HomeAssistantError(f"{path} no está en una carpeta permitida. Copia el fichero a la carpeta de configuración.")
     try:
+        # Not `hass.config.is_allowed_path`: it only allows www/media, not the config folder itself.
+        path = path_inside(Path(hass.config.path()), name)
         counts = await coordinator.store.import_database(path, replace=replace)
     except StoreError as err:
         raise HomeAssistantError(str(err)) from err
