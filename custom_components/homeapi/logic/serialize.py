@@ -40,7 +40,7 @@ def snapshot_attributes(snapshot: Snapshot, today: date) -> dict:
         ],
         "platos": [meal_dict(m) for m in sorted(snapshot.meals, key=lambda m: m.nombre.casefold())],
         "categorias": [{"id": c.id, "nombre": c.nombre} for c in snapshot.categories],
-        "ingredientes": [{"id": i.id, "nombre": i.nombre} for i in snapshot.ingredients],
+        "ingredientes": [{"id": i.id, "nombre": i.nombre, "imagen": i.imagen} for i in snapshot.ingredients],
         "resumen": {
             "asignadas": summary.assigned,
             "total": summary.total,

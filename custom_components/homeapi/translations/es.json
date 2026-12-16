@@ -3,30 +3,28 @@
   "config": {
     "step": {
       "user": {
-        "title": "Conectar con HomeAPI",
-        "description": "La dirección local del servidor HomeAPI y su clave de API.",
-        "data": {
-          "url": "URL de HomeAPI",
-          "api_key": "Clave de API"
-        }
-      },
-      "reconfigure": {
-        "title": "Conexión con HomeAPI",
-        "description": "Cambia la dirección o la clave.",
-        "data": {
-          "url": "URL de HomeAPI",
-          "api_key": "Clave de API"
-        }
+        "title": "Configurar HomeAPI",
+        "description": "El menú se guarda en este Home Assistant (config/homeapi/menu.db). No hace falta servidor ni clave. Para traer los datos del antiguo servidor HomeAPI, usa después el servicio homeapi.importar_base_de_datos."
       }
     },
-    "error": {
-      "cannot_connect": "No he podido conectar con HomeAPI en esa dirección.",
-      "invalid_auth": "HomeAPI ha rechazado la clave de API.",
-      "invalid_url": "Esa dirección no es válida (usa http:// o https://)."
-    },
     "abort": {
-      "already_configured": "HomeAPI ya está configurado.",
-      "reconfigure_successful": "La conexión se ha actualizado."
+      "already_configured": "HomeAPI ya está configurado."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Google Calendar",
+        "description": "Publica cada comida planificada como evento en un calendario secundario de Google compartido con una cuenta de servicio. Un solo sentido: lo que cambies en Google se sobrescribe.",
+        "data": {
+          "calendar_enabled": "Publicar en Google Calendar",
+          "calendar_id": "Id del calendario",
+          "calendar_credentials": "JSON de la cuenta de servicio (relativo a la carpeta de configuración)",
+          "calendar_lunch_time": "Hora de la comida (HH:MM)",
+          "calendar_dinner_time": "Hora de la cena (HH:MM)",
+          "calendar_minutes": "Duración del evento (minutos)"
+        }
+      }
     }
   }
 }

@@ -1,7 +1,7 @@
 """Plain data classes for what the HomeAPI answers, and the parsing from its JSON.
 
 Field names follow the API's OpenAPI schema (`nombre`, `año`, `meal_lunch`, ...). A payload that does not have the
-expected shape raises `ValueError`, which the client turns into `ApiError`.
+expected shape raises `ValueError`, which the store turns into `StoreError`.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ class Category:
 class Ingredient:
     id: int
     nombre: str
+    imagen: str | None = None  # file name inside the images folder, or None
 
 
 @dataclass(frozen=True)
