@@ -101,3 +101,8 @@ enviar_a_bring:
     plato_ids:
       required: true
       selector: {object: {}}
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: todo

@@ -39,12 +39,14 @@ bring_entity: todo.bring   # optional, see below
 
 The **Bring!** tab has two parts:
 
-- **Send to Bring!** ticks dishes planned from today on and adds their ingredients to the list. This goes through
-  HomeAPI (`homeapi.enviar_a_bring`), which logs in to Bring! with the `BRING_EMAIL` / `BRING_PASSWORD` set on the
-  server. Quantities of an item already on the list are added up, so sending the same dish twice doubles them.
-- **Bring! list** shows the list and lets you add, edit, tick off and remove items. It needs Home Assistant's own
-  [Bring! integration](https://www.home-assistant.io/integrations/bring/), which exposes the list as a `todo.*` entity;
-  put that entity in `bring_entity`. Without it the tab only sends.
+- **Send to Bring!** ticks dishes planned from today on and adds their ingredients to the list. Quantities of an
+  item already on the list are added up ("2" + "3" = "5", "500 g" + "250 g" = "750 g"), so sending the same dish twice
+  doubles them.
+- **Bring! list** shows the list and lets you add, edit, tick off and remove items.
+
+Both need Home Assistant's own [Bring! integration](https://www.home-assistant.io/integrations/bring/), which exposes
+each list as a `todo.*` entity; put the one you shop with in `bring_entity`. Nothing else is configured: HomeAPI is not
+involved and no Bring! password is stored by this integration.
 
 The card reads `sensor.homeapi_datos` and writes only through the `homeapi.*` services.
 
@@ -74,7 +76,7 @@ The data is polled every 5 minutes and right after every change made through a s
 | `homeapi.crear_ingrediente` | `nombre` |
 | `homeapi.editar_ingrediente` | `ingrediente_id`, `nombre` (renames it in every dish that uses it) |
 | `homeapi.borrar_ingrediente` | `ingrediente_id` (it also disappears from the dishes that use it) |
-| `homeapi.enviar_a_bring` | `plato_ids`; answers `anadidos` (names) and `errores` |
+| `homeapi.enviar_a_bring` | `plato_ids`, `entity_id` (the Bring! `todo` list); answers `anadidos` (names) |
 
 Changing one meal of a day never clears the other: the integration reads the day first and sends both.
 

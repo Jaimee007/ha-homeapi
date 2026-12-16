@@ -121,8 +121,7 @@ async def test_a_failed_second_write_puts_the_first_day_back(api):
     assert (await _day(api, b)).lunch.id == 2
 
 
-async def test_ingredient_services_and_bring_return_dicts(api):
+async def test_ingredient_services_return_dicts(api):
     made = await dispatch(api.client, "crear_ingrediente", {"nombre": "Sal"})
     assert await dispatch(api.client, "editar_ingrediente", {"ingrediente_id": made["ingrediente_id"], "nombre": "Sal fina"}) == {}
     assert await dispatch(api.client, "borrar_ingrediente", {"ingrediente_id": made["ingrediente_id"]}) == {}
-    assert await dispatch(api.client, "enviar_a_bring", {"plato_ids": [2]}) == {"anadidos": ["Huevos"], "errores": []}

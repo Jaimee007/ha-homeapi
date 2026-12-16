@@ -104,17 +104,6 @@ class HomeApiClient:
         """The API also removes the ingredient from every dish that uses it."""
         await self._request("DELETE", f"/ingredients/{ingredient_id}")
 
-    async def send_to_bring(self, meal_ids: list[int]) -> dict:
-        """Put the ingredients of these dishes on the Bring! list. The API logs in to Bring! with its own credentials.
-
-        Answers {"added": [...names], "errors": [...]}: the API reports a partial failure in the body, not as an HTTP
-        error, so the caller must look at `errors`.
-        """
-        body = await self._request("POST", "/bring/add-recipe-ingredients", json={"meal_ids": meal_ids})
-        if not isinstance(body, dict):
-            raise ApiError("POST /bring/add-recipe-ingredients: unexpected answer")
-        return {"added": [str(i.get("name")) for i in body.get("added") or []], "errors": [str(e) for e in body.get("errors") or []]}
-
     async def meals(self) -> list[Meal]:
         return [_parsed(parse_meal, m) for m in await self._request("GET", "/meals/")]
 

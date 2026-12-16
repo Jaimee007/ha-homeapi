@@ -499,13 +499,12 @@ class HomeApiCard extends HTMLElement {
       }
       case "bring-send": {
         if (!this._bringSel.size) return;
-        const res = await this._call("enviar_a_bring", { plato_ids: [...this._bringSel] });
+        const res = await this._call("enviar_a_bring", { plato_ids: [...this._bringSel], entity_id: this._config.bring_entity });
         if (!res) return;
         const n = res.anadidos.length;
-        if (res.errores.length) this._error = `Bring! respondió con errores: ${res.errores.join(" · ")}`;
-        else this._bringSel = new Set();
+        this._bringSel = new Set();
         this._notice = `${n} ${n === 1 ? "ingrediente enviado" : "ingredientes enviados"} a Bring!.`;
-        if (this._config.bring_entity) await this._loadTodo();
+        await this._loadTodo();
         return this._render();
       }
       case "todo-add": {
@@ -746,6 +745,7 @@ class HomeApiCard extends HTMLElement {
           <button class="chip" data-a="bring-toggle" data-id="${m.id}" aria-pressed="${this._bringSel.has(m.id)}">${this._bringSel.has(m.id) ? "✓ Incluido" : "Incluir"}</button></div>`,
       )
       .join("");
+    if (!this._config.bring_entity) return this._renderTodo();
     const send = `<p class="panel-title">Enviar a Bring!</p>
       <p class="hint">Elige los platos planificados desde hoy. Se añaden sus ingredientes a la lista; si ya están, se suman las cantidades (enviar dos veces el mismo plato las duplica).</p>
       <div class="list">${rows || `<div class="empty">No hay platos planificados desde hoy.</div>`}</div>
@@ -759,7 +759,7 @@ class HomeApiCard extends HTMLElement {
     const entity = this._config.bring_entity;
     const head = `<p class="panel-title" style="margin-top:22px">Lista de Bring!</p>`;
     if (!entity) {
-      return `${head}<p class="hint">Para ver y editar aquí la lista: añade en Home Assistant la integración oficial «Bring!» y pon su entidad en la tarjeta (<code>bring_entity: todo.…</code>).</p>`;
+      return `<p class="panel-title">Bring!</p><p class="hint">Para enviar la compra y editar la lista desde aquí: añade en Home Assistant la integración oficial «Bring!» y pon su lista en la tarjeta (<code>bring_entity: todo.…</code>).</p>`;
     }
     if (!this._hass?.states[entity]) return `${head}<div class="banner error">No encuentro <code>${esc(entity)}</code>.</div>`;
     if (!this._todo.loaded) return `${head}<div class="empty">Cargando…</div>`;

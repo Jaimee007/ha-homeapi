@@ -123,10 +123,3 @@ async def test_deleting_an_ingredient_takes_it_out_of_the_dishes(api):
     meals = {m.id: m for m in await api.client.meals()}
     assert meals[2].ingredients == ()
 
-
-async def test_send_to_bring_reports_what_was_added_and_what_failed(api):
-    api.bring_errors = ["Failed to add Huevos: boom"]
-    sent = await api.client.send_to_bring([2])
-    assert api.bring_requests == [{"meal_ids": [2]}]  # no credentials: the API uses its own
-    assert sent == {"added": ["Huevos"], "errors": ["Failed to add Huevos: boom"]}
-

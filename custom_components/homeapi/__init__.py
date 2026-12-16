@@ -24,6 +24,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_API_KEY, CONF_URL, DOMAIN
 from .coordinator import HomeApiCoordinator
+from .logic.bring import plan_bring
 from .logic.client import ApiError, HomeApiClient
 from .logic.models import slot_from_name
 from .logic.service import dispatch
@@ -80,7 +81,9 @@ SERVICES: dict[str, vol.Schema] = {
         {vol.Required("ingrediente_id"): vol.Coerce(int), vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1))}
     ),
     "borrar_ingrediente": vol.Schema({vol.Required("ingrediente_id"): vol.Coerce(int)}),
-    "enviar_a_bring": vol.Schema({vol.Required("plato_ids"): vol.All(IDS, vol.Length(min=1))}),
+    "enviar_a_bring": vol.Schema(
+        {vol.Required("plato_ids"): vol.All(IDS, vol.Length(min=1)), vol.Required("entity_id"): cv.entity_id}
+    ),
 }
 
 
@@ -95,6 +98,8 @@ def _coordinator(hass: HomeAssistant) -> HomeApiCoordinator:
 async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
     """Run one service against the API, then refresh so the entities and the card show the change."""
     coordinator = _coordinator(hass)
+    if call.service == "enviar_a_bring":
+        return await _send_to_bring(hass, coordinator, call.data["plato_ids"], call.data["entity_id"])
     try:
         result = await dispatch(coordinator.client, call.service, call.data)
     except (ApiError, ValueError) as err:
@@ -104,6 +109,32 @@ async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
     # within 10 s of the first showed up on the card only after the cooldown.
     await coordinator.async_refresh()
     return result
+
+
+async def _send_to_bring(hass: HomeAssistant, coordinator: HomeApiCoordinator, meal_ids: list[int], entity_id: str) -> dict:
+    """Put the ingredients of the dishes on the Bring! list, which is a `todo` entity of Home Assistant's Bring! integration."""
+    by_id = {m.id: m for m in coordinator.data.meals}
+    missing = [i for i in meal_ids if i not in by_id]
+    if missing:
+        raise HomeAssistantError(f"Comida no encontrada: {missing[0]}")
+    try:
+        got = await hass.services.async_call(
+            "todo", "get_items", {"entity_id": entity_id, "status": "needs_action"}, blocking=True, return_response=True
+        )
+        ops = plan_bring([by_id[i] for i in meal_ids], got[entity_id]["items"])
+        for op in ops:
+            if op.kind == "add":
+                data = {"entity_id": entity_id, "item": op.name}
+                if op.spec:
+                    data["description"] = op.spec
+                await hass.services.async_call("todo", "add_item", data, blocking=True)
+            else:
+                await hass.services.async_call(
+                    "todo", "update_item", {"entity_id": entity_id, "item": op.uid or op.name, "description": op.spec}, blocking=True
+                )
+    except (KeyError, TypeError) as err:
+        raise HomeAssistantError(f"{entity_id} no parece una lista de Bring!: {err!r}") from err
+    return {"anadidos": [op.name for op in ops], "errores": []}
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
