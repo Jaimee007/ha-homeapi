@@ -44,9 +44,13 @@ class CalendarSettings:
     lunch_minutes: int = 60
     dinner_minutes: int = 60
 
+    def __post_init__(self) -> None:
+        # A calendar id never has spaces or a trailing dot; both slip in when copying it from a sentence.
+        object.__setattr__(self, "calendar_id", self.calendar_id.strip().rstrip(".").strip())
+
     @property
     def active(self) -> bool:
-        return self.enabled and bool(self.calendar_id.strip())
+        return self.enabled and bool(self.calendar_id)
 
     def slot_window(self, mes: int, año: int, dia: int, slot: str) -> tuple[datetime, datetime] | None:
         """Start and end of a slot, or None when the date does not exist (the table accepts 31/02)."""
@@ -181,6 +185,7 @@ class CalendarSync:
             except Exception as err:  # an event that is already gone is the state we want
                 if http_status(err) not in (404, 410):
                     raise
+                self._require_calendar(service)  # ...unless it is the calendar that is missing
             self._write(forget, key)
             return "deleted"
 
@@ -198,7 +203,13 @@ class CalendarSync:
             except Exception as err:
                 if http_status(err) not in (404, 410):
                     raise
-                self._write(forget, key)  # somebody deleted it by hand: create it again instead of failing forever
+                # Somebody deleted it by hand: create it again instead of failing forever. But a 404 also means "no
+                # such calendar" (a mistyped id): then forgetting the event would orphan it in Google.
+                self._require_calendar(service)
+                self._write(forget, key)
+        adopted = self._adopt_existing(service, desired, mes, año, dia, slot, new_hash)
+        if adopted:
+            return "updated"
         created = service.events().insert(calendarId=calendar_id, body=desired).execute()
         self._write(
             """INSERT INTO calendar_events (mes, año, dia, slot, google_event_id, content_hash) VALUES (?, ?, ?, ?, ?, ?)
@@ -207,6 +218,46 @@ class CalendarSync:
             (*key, created["id"], new_hash),
         )
         return "created"
+
+    def _require_calendar(self, service) -> None:
+        """Raise CalendarUnavailable when the calendar itself is not reachable (wrong id, not shared with the account)."""
+        try:
+            service.events().list(calendarId=self.settings.calendar_id, maxResults=1).execute()
+        except Exception as err:
+            if http_status(err) in (403, 404):
+                raise CalendarUnavailable(
+                    f"El calendario «{self.settings.calendar_id}» no existe o no está compartido con la cuenta de servicio"
+                ) from err
+            raise
+
+    def _adopt_existing(self, service, desired: dict[str, Any], mes: int, año: int, dia: int, slot: str, new_hash: str) -> bool:
+        """Before creating an event, look for one this slot already has in Google (found by the private properties the
+        events carry): the local mapping can be lost, and a second event for the same slot would be a duplicate.
+        Reuses the first one, deletes any extra, and records the mapping. False when there is none."""
+        calendar_id = self.settings.calendar_id
+        found = (
+            service.events()
+            .list(
+                calendarId=calendar_id,
+                privateExtendedProperty=[f"homeapi_date={año:04d}-{mes:02d}-{dia:02d}", f"homeapi_slot={slot}"],
+                maxResults=10,
+            )
+            .execute()
+            .get("items", [])
+        )
+        if not found:
+            return False
+        keep, extra = found[0], found[1:]
+        service.events().update(calendarId=calendar_id, eventId=keep["id"], body=desired).execute()
+        for item in extra:
+            service.events().delete(calendarId=calendar_id, eventId=item["id"]).execute()
+        self._write(
+            """INSERT INTO calendar_events (mes, año, dia, slot, google_event_id, content_hash) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(mes, año, dia, slot) DO UPDATE SET google_event_id = excluded.google_event_id,
+               content_hash = excluded.content_hash, updated_at = CURRENT_TIMESTAMP""",
+            (mes, año, dia, slot, keep["id"], new_hash),
+        )
+        return True
 
     # The queue --------------------------------------------------------------------------------------------------
 

@@ -19,12 +19,15 @@ class FakeEvents:
     def __init__(self):
         self.items, self.log, self.next_id = {}, [], 1
         self.fail_insert = None
+        self.calendar_missing = False  # every call answers 404, as for a mistyped calendar id
 
     @staticmethod
     def _req(value):
         return type("Req", (), {"execute": lambda self: value})()
 
     def insert(self, calendarId, body):
+        if self.calendar_missing:
+            raise HttpError(404)
         if self.fail_insert:
             raise self.fail_insert
         event_id = f"evt{self.next_id}"
@@ -34,11 +37,22 @@ class FakeEvents:
         return self._req({"id": event_id, **body})
 
     def update(self, calendarId, eventId, body):
-        if eventId not in self.items:
+        if self.calendar_missing or eventId not in self.items:
             raise HttpError(404)
         self.items[eventId] = body
         self.log.append(("update", eventId))
         return self._req({"id": eventId})
+
+    def list(self, calendarId, privateExtendedProperty=(), maxResults=None):
+        if self.calendar_missing:
+            raise HttpError(404)
+        wanted = dict(p.split("=", 1) for p in privateExtendedProperty)
+        hits = [
+            {"id": i, **b}
+            for i, b in self.items.items()
+            if all(b.get("extendedProperties", {}).get("private", {}).get(k) == v for k, v in wanted.items())
+        ]
+        return self._req({"items": hits})
 
     def delete(self, calendarId, eventId):
         if eventId not in self.items:
@@ -225,6 +239,43 @@ async def test_the_imported_mapping_keeps_updating_the_same_event(env, tmp_path)
 
 async def drain_for(sync):
     return await drain(sync)
+
+
+async def test_a_mistyped_calendar_id_does_not_forget_the_published_events(env):
+    store, sync, service = env
+    meal = await store.create_meal("Pasta")
+    await store.set_slot(date(2026, 3, 21), LUNCH, meal.id)
+    await drain(sync)
+    mapped = sqlite3.connect(store.path).execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0]
+    service._events.calendar_missing = True  # a 404 for everything: not "somebody deleted the event"
+    await store.update_meal(meal.id, nombre="Pasta fresca")
+    with pytest.raises(CalendarUnavailable, match="no existe"):
+        await drain(sync)
+    with sqlite3.connect(store.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == mapped  # the mapping survives
+        assert conn.execute("SELECT MAX(attempts) FROM calendar_sync_queue").fetchone()[0] == 0
+    service._events.calendar_missing = False
+    assert (await drain(sync))["updated"] == 1  # fixed id: the same event is updated, nothing duplicated
+    assert len(service.items) == 1
+
+
+async def test_a_lost_mapping_adopts_the_event_already_in_google(env):
+    store, sync, service = env
+    meal = await store.create_meal("Arroz")
+    await store.set_slot(date(2026, 3, 22), LUNCH, meal.id)
+    await drain(sync)
+    with sqlite3.connect(store.path) as conn:  # the mapping is lost, the event stays in Google
+        conn.execute("DELETE FROM calendar_events")
+    await store.update_meal(meal.id, nombre="Arroz con pollo")
+    assert (await drain(sync))["updated"] == 1
+    assert len(service.items) == 1 and next(iter(service.items.values()))["summary"] == "Comida: Arroz con pollo"
+    assert sqlite3.connect(store.path).execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 1
+
+
+def test_a_trailing_dot_or_space_in_the_calendar_id_is_ignored():
+    settings = CalendarSettings(enabled=True, calendar_id=" abc@group.calendar.google.com. ")
+    assert settings.calendar_id == "abc@group.calendar.google.com" and settings.active
+    assert not CalendarSettings(enabled=True, calendar_id=" . ").active
 
 
 def test_settings_and_description():

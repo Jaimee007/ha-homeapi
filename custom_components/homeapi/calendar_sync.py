@@ -32,7 +32,7 @@ def settings_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> CalendarSett
     minutes = int(o.get(OPT_CAL_MINUTES, 60))
     return CalendarSettings(
         enabled=bool(o.get(OPT_CAL_ENABLED, False)),
-        calendar_id=str(o.get(OPT_CAL_ID, "")).strip(),
+        calendar_id=str(o.get(OPT_CAL_ID, "")),
         credentials_file=hass.config.path(str(o.get(OPT_CAL_CREDENTIALS) or DEFAULT_CREDENTIALS)),
         timezone=hass.config.time_zone,
         lunch_time=parse_time(o.get(OPT_CAL_LUNCH, "14:00"), time(14, 0)),
