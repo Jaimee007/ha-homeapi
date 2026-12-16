@@ -1,6 +1,6 @@
 """HomeAPI: the weekly meal menu API as a Home Assistant integration.
 
-Home Assistant glue only. The HTTP client and every decision live in `logic/` (pure Python, tested with pytest).
+Home Assistant glue only. The database and every decision live in `logic/` (pure Python, tested with pytest).
 The integration is a config entry (config_flow.py). Services and the card are registered once in `async_setup`;
 each service call finds the loaded entry, so reloading the entry never leaves a service pointing at a dead object.
 """
@@ -19,13 +19,15 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_API_KEY, CONF_URL, DOMAIN
+from .const import DB_FILE, DOMAIN
+from .calendar_sync import CalendarWorker
 from .coordinator import HomeApiCoordinator
+from .image_service import download_images, search_images, set_image
 from .logic.bring import plan_bring
-from .logic.client import ApiError, HomeApiClient
+from .logic.store import Store, StoreError
 from .logic.models import slot_from_name
 from .logic.service import dispatch
 
@@ -81,6 +83,16 @@ SERVICES: dict[str, vol.Schema] = {
         {vol.Required("ingrediente_id"): vol.Coerce(int), vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1))}
     ),
     "borrar_ingrediente": vol.Schema({vol.Required("ingrediente_id"): vol.Coerce(int)}),
+    "importar_base_de_datos": vol.Schema(
+        {vol.Required("fichero"): cv.string, vol.Optional("reemplazar", default=False): cv.boolean}
+    ),
+    "sincronizar_calendario": vol.Schema(
+        {vol.Optional("mes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=12)), vol.Optional("ano"): vol.Coerce(int)}
+    ),
+    "estado_calendario": vol.Schema({}),
+    "descargar_imagenes": vol.Schema({}),
+    "buscar_imagenes": vol.Schema({vol.Optional("texto", default=""): cv.string}),
+    "asignar_imagen": vol.Schema({vol.Required("ingrediente_id"): vol.Coerce(int), vol.Optional("imagen", default=""): cv.string}),
     "enviar_a_bring": vol.Schema(
         {vol.Required("plato_ids"): vol.All(IDS, vol.Length(min=1)), vol.Required("entity_id"): cv.entity_id}
     ),
@@ -96,19 +108,57 @@ def _coordinator(hass: HomeAssistant) -> HomeApiCoordinator:
 
 
 async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
-    """Run one service against the API, then refresh so the entities and the card show the change."""
+    """Run one service against the database, then refresh so the entities and the card show the change."""
     coordinator = _coordinator(hass)
+    if call.service == "importar_base_de_datos":
+        return await _import_database(hass, coordinator, call.data["fichero"], call.data["reemplazar"])
+    if call.service == "buscar_imagenes":
+        return await search_images(hass, call.data["texto"])
+    if call.service == "descargar_imagenes":
+        result = await download_images(hass, coordinator.store)
+        await coordinator.async_refresh()
+        return result
+    if call.service == "asignar_imagen":
+        result = await set_image(coordinator.store, call.data["ingrediente_id"], call.data["imagen"])
+        await coordinator.async_refresh()
+        return result
+    if call.service in ("sincronizar_calendario", "estado_calendario"):
+        return await _calendar_service(coordinator, call)
     if call.service == "enviar_a_bring":
         return await _send_to_bring(hass, coordinator, call.data["plato_ids"], call.data["entity_id"])
     try:
-        result = await dispatch(coordinator.client, call.service, call.data)
-    except (ApiError, ValueError) as err:
-        # The API's own text ("Comida no encontrada") reaches the user; the key is never in it.
+        result = await dispatch(coordinator.store, call.service, call.data)
+    except (StoreError, ValueError) as err:
+        # The store's own text ("Comida no encontrada") reaches the user.
         raise HomeAssistantError(str(err)) from err
     # `async_refresh`, not `async_request_refresh`: the latter is debounced (10 s cooldown), so a second change made
     # within 10 s of the first showed up on the card only after the cooldown.
     await coordinator.async_refresh()
     return result
+
+
+async def _calendar_service(coordinator: HomeApiCoordinator, call: ServiceCall) -> dict:
+    worker = coordinator.calendar
+    if call.service == "estado_calendario":
+        return await worker.status()
+    if not worker.active:
+        raise HomeAssistantError("Google Calendar está desactivado: actívalo en las opciones de la integración.")
+    today = dt_util.now().date()
+    queued = await worker.sync_month(call.data.get("mes", today.month), call.data.get("ano", today.year))
+    return {"encolados": queued}
+
+
+async def _import_database(hass: HomeAssistant, coordinator: HomeApiCoordinator, name: str, replace: bool) -> dict:
+    """Bring in the database file of the old HomeAPI server. `name` is relative to the config folder, or absolute."""
+    path = Path(hass.config.path(name))
+    if not hass.config.is_allowed_path(str(path)):
+        raise HomeAssistantError(f"{path} no está en una carpeta permitida. Copia el fichero a la carpeta de configuración.")
+    try:
+        counts = await coordinator.store.import_database(path, replace=replace)
+    except StoreError as err:
+        raise HomeAssistantError(str(err)) from err
+    await coordinator.async_refresh()
+    return {"importado": counts}
 
 
 async def _send_to_bring(hass: HomeAssistant, coordinator: HomeApiCoordinator, meal_ids: list[int], entity_id: str) -> dict:
@@ -150,15 +200,24 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    client = HomeApiClient(async_get_clientsession(hass), entry.data[CONF_URL], entry.data[CONF_API_KEY])
-    coordinator = HomeApiCoordinator(hass, client)
+    # Opening the database creates the folder and the tables, and touches the disk: keep it off the event loop.
+    store = await hass.async_add_executor_job(Store, Path(hass.config.path(DB_FILE)))
+    coordinator = HomeApiCoordinator(hass, store)
     await coordinator.async_config_entry_first_refresh()
+    coordinator.calendar = CalendarWorker(hass, entry, store)
+    coordinator.calendar.start()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     return True
 
 
+async def _options_changed(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    entry.runtime_data.calendar.stop()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

@@ -10,6 +10,7 @@
 // Sibling modules are imported with this module's own query string (the integration serves
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
+const IMAGES_URL = "/local/homeapi/items";
 const { dayParts, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, plannedMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
   await import(`./homeapi-layout.js${V}`);
 
@@ -101,6 +102,17 @@ const STYLE = `
   .item .name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
   .item .btn { flex: 0 0 auto; }
   .item .meta { color: var(--secondary-text-color); font-size: .8rem; }
+  .item.ing { flex-wrap: wrap; }
+  .item.ing .name { flex: 1 1 8rem; }
+  .item.ing .acts { display: flex; gap: 6px; margin-left: auto; }
+  .thumb { width: 36px; height: 36px; flex: 0 0 36px; object-fit: contain; border-radius: 8px; background: var(--hg-tint); }
+  .thumb.none { display: inline-block; }
+  .thumb[hidden] { display: none; }
+  .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 8px 0; }
+  .imgs button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font: inherit; font-size: .72rem;
+    border: 1.5px solid var(--hg-line); border-radius: 12px; background: var(--hg-glass); color: var(--primary-text-color); cursor: pointer; }
+  .imgs button[aria-pressed="true"] { border-color: #4f8fc0; }
+  .imgs img { width: 44px; height: 44px; object-fit: contain; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .chip { border: 1.5px solid var(--hg-line); background: var(--hg-tint); color: var(--primary-text-color); backdrop-filter: blur(6px);
     border-radius: 16px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
@@ -122,11 +134,15 @@ class HomeApiCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    // `error` does not bubble: a picture that is not on disk (not downloaded yet) just disappears.
+    this.shadowRoot.addEventListener("error", (e) => { if (e.target?.tagName === "IMG") e.target.hidden = true; }, true);
     this._screen = "menu"; // "menu" | "platos" | "ingredientes" | "categorias" | "bring"
     this._picker = null; // { fecha, momento } while choosing a dish for a slot
     this._editing = null; // null | "new" | meal id
     this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", qing: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
     this._renaming = null; // ingredient id being renamed
+    this._imgFor = null; // ingredient id whose picture is being chosen
+    this._imgResults = []; // pictures found for the search text: [{ imagen, nombre }]
     this._ings = []; // ingredients of the dish being edited: [{ id | null (new), nombre, spec }]
     this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
     this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
@@ -349,6 +365,26 @@ class HomeApiCard extends HTMLElement {
     }
   }
 
+  /** The pictures matching the search text (accents and case ignored), asked to the integration. */
+  async _searchImages() {
+    const texto = this._form.qimg || "";
+    try {
+      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto }, undefined, true);
+      if ((this._form.qimg || "") !== texto) return; // a newer search is on its way
+      this._imgResults = res?.response?.resultados ?? [];
+      this._imgTotal = res?.response?.total ?? 0;
+    } catch (err) {
+      this._imgResults = [];
+      this._error = err?.message || "No he podido buscar imágenes.";
+    }
+    this._render({ keepFocus: "qimg" });
+  }
+
+  /** A small picture of an ingredient, or nothing when it has none (or the file is missing: see the error listener). */
+  _thumb(file) {
+    return file ? `<img class="thumb" src="${IMAGES_URL}/${esc(file)}" alt="" loading="lazy" />` : "";
+  }
+
   async _call(service, data) {
     this._busy = true;
     this._error = "";
@@ -380,6 +416,10 @@ class HomeApiCard extends HTMLElement {
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
     if (f === "q" || f === "qi" || f === "qing") this._render({ keepFocus: f });
+    if (f === "qimg") {
+      clearTimeout(this._imgTimer);
+      this._imgTimer = setTimeout(() => this._searchImages(), 250);
+    }
   }
 
   async _onClick(e) {
@@ -394,6 +434,7 @@ class HomeApiCard extends HTMLElement {
         this._picker = null;
         this._editing = null;
         this._renaming = null;
+        this._imgFor = null;
         this._editTodo = null;
         this._error = "";
         this._notice = "";
@@ -489,6 +530,26 @@ class HomeApiCard extends HTMLElement {
           return this._render();
         }
         if (await this._call("crear_ingrediente", { nombre })) this._form.qi = "";
+        return this._render();
+      }
+      case "download-imgs": {
+        const res = await this._call("descargar_imagenes", {});
+        if (res) this._notice = `Imágenes descargadas: ${res.descargadas}. Asignadas solas a ${res.asignadas} ingredientes.`;
+        return this._render();
+      }
+      case "img-open": {
+        this._imgFor = Number(id);
+        this._form.qimg = "";
+        this._imgResults = [];
+        this._render();
+        return this._searchImages();
+      }
+      case "img-close":
+        this._imgFor = null;
+        return this._render();
+      case "img-set": {
+        const ok = await this._call("asignar_imagen", { ingrediente_id: this._imgFor, imagen: el.dataset.file || "" });
+        if (ok) this._imgFor = null;
         return this._render();
       }
       case "rename-ing": {
@@ -730,6 +791,25 @@ class HomeApiCard extends HTMLElement {
         ${isNew ? "" : `<button class="btn danger" data-a="delete-meal" data-id="${this._editing}">Borrar</button>`}</div>`;
   }
 
+  /** Search the downloaded pictures by name (accents and case ignored) and assign one to the ingredient. */
+  _renderImagePicker(data) {
+    const ing = data.ingredientes.find((i) => i.id === this._imgFor);
+    if (!ing) return "";
+    const cells = this._imgResults
+      .map((r) => `<button data-a="img-set" data-file="${esc(r.imagen)}" aria-pressed="${r.imagen === ing.imagen}" title="${esc(r.nombre)}">
+          <img src="${IMAGES_URL}/${esc(r.imagen)}" alt="" loading="lazy" /><span>${esc(r.nombre)}</span></button>`)
+      .join("");
+    const none = this._imgTotal
+      ? "Ninguna imagen coincide."
+      : "Aún no hay imágenes: pulsa «Descargar imágenes de Bring!» (también puedes dejar tus PNG en www/homeapi/items/).";
+    return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
+        <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
+          ${ing.imagen ? `<button class="btn ghost" data-a="img-set" data-file="">Quitar</button>` : ""}
+          <button class="btn ghost" data-a="img-close">Cerrar</button></div>
+        <input type="text" data-f="qimg" placeholder="Buscar imagen (p. ej. lechuga)" value="${esc(this._form.qimg || "")}" />
+        <div class="imgs">${cells || `<span class="meta">${none}</span>`}</div></div>`;
+  }
+
   _renderIngredients(data) {
     const usage = ingredientUsage(data.platos);
     const list = filterIngredients(data.ingredientes, this._form.qi);
@@ -743,15 +823,19 @@ class HomeApiCard extends HTMLElement {
             <button class="btn ghost" data-a="cancel-ing">Cancelar</button></div>`;
         }
         const n = usage.get(i.id) || 0;
-        return `<div class="item"><span class="name">${esc(i.nombre)}
+        return `<div class="item ing">${this._thumb(i.imagen)}<span class="name">${esc(i.nombre)}
             <div class="meta">${n ? `En ${n} ${n === 1 ? "plato" : "platos"}` : "Sin usar"}</div></span>
+          <span class="acts"><button class="btn ghost" data-a="img-open" data-id="${i.id}" aria-label="Imagen de ${esc(i.nombre)}" ${this._busy ? "disabled" : ""}>🖼</button>
           <button class="btn ghost" data-a="rename-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Renombrar</button>
-          <button class="btn danger" data-a="delete-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Borrar</button></div>`;
+          <button class="btn danger" data-a="delete-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Borrar</button></span></div>`;
       })
       .join("");
-    return `<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
+    const without = data.ingredientes.filter((i) => !i.imagen).length;
+    return `${this._imgFor != null ? this._renderImagePicker(data) : ""}<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
         <button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></div>
       <p class="hint">Los ingredientes se reutilizan entre platos. Al crear un plato también se crean solos si escribes uno nuevo.</p>
+      <div class="row"><button class="btn ghost" data-a="download-imgs" ${this._busy ? "disabled" : ""}>Descargar imágenes de Bring!</button>
+        <span class="meta">${without ? `${without} sin imagen: pulsa 🖼 para elegir una.` : "Todos tienen imagen."}</span></div>
       <div class="list">${rows || `<div class="empty">${typed ? "Ningún ingrediente coincide." : "No hay ingredientes."}</div>`}</div>`;
   }
 
@@ -814,7 +898,7 @@ class HomeApiCard extends HTMLElement {
   _renderIngredientPicker(data) {
     const chosen = this._ings
       .map(
-        (r, i) => `<div class="item"><span class="name">${esc(r.nombre)}${r.id == null ? ' <span class="meta">(nuevo)</span>' : ""}</span>
+        (r, i) => `<div class="item">${this._thumb(data.ingredientes.find((x) => x.id === r.id)?.imagen)}<span class="name">${esc(r.nombre)}${r.id == null ? ' <span class="meta">(nuevo)</span>' : ""}</span>
           <input type="text" data-spec="${i}" value="${esc(r.spec)}" placeholder="Cantidad" aria-label="Cantidad de ${esc(r.nombre)}" style="flex:0 1 8rem" />
           <button class="btn danger" data-a="ing-del" data-idx="${i}" aria-label="Quitar ${esc(r.nombre)}">✕</button></div>`,
       )
@@ -825,7 +909,7 @@ class HomeApiCard extends HTMLElement {
     const shown = matches.slice(0, 12);
     const exact = data.ingredientes.some((i) => i.nombre.toLowerCase() === q.toLowerCase()) || taken.has(q.toLowerCase());
     const chips = shown
-      .map((i) => `<button class="chip" data-a="ing-pick" data-id="${i.id}">${esc(i.nombre)}</button>`)
+      .map((i) => `<button class="chip" data-a="ing-pick" data-id="${i.id}">${i.imagen ? `<img src="${IMAGES_URL}/${esc(i.imagen)}" alt="" style="width:18px;height:18px;vertical-align:-4px;margin-right:4px" />` : ""}${esc(i.nombre)}</button>`)
       .join("");
     return `<div class="list">${chosen || '<div class="meta">Aún sin ingredientes.</div>'}</div>
       <div class="row" style="margin-top:8px"><input type="text" data-f="qing" placeholder="Buscar un ingrediente o escribir uno nuevo" value="${esc(this._form.qing)}" />

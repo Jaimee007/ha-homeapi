@@ -3,30 +3,28 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to HomeAPI",
-        "description": "The local address of the HomeAPI server and its API key.",
-        "data": {
-          "url": "HomeAPI URL",
-          "api_key": "API key"
-        }
-      },
-      "reconfigure": {
-        "title": "HomeAPI connection",
-        "description": "Change the address or the key.",
-        "data": {
-          "url": "HomeAPI URL",
-          "api_key": "API key"
-        }
+        "title": "Set up HomeAPI",
+        "description": "The menu is stored in this Home Assistant (config/homeapi/menu.db). No server or key is needed. To bring in the data of the old HomeAPI server, use the homeapi.importar_base_de_datos service afterwards."
       }
     },
-    "error": {
-      "cannot_connect": "Could not reach HomeAPI at that address.",
-      "invalid_auth": "HomeAPI refused the API key.",
-      "invalid_url": "That is not a valid address (use http:// or https://)."
-    },
     "abort": {
-      "already_configured": "HomeAPI is already set up.",
-      "reconfigure_successful": "The connection was updated."
+      "already_configured": "HomeAPI is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Google Calendar",
+        "description": "Publish each planned meal as an event in a secondary Google calendar shared with a service account. One-way: edits made in Google are overwritten.",
+        "data": {
+          "calendar_enabled": "Publish to Google Calendar",
+          "calendar_id": "Calendar id",
+          "calendar_credentials": "Service-account JSON (relative to the config folder)",
+          "calendar_lunch_time": "Lunch time (HH:MM)",
+          "calendar_dinner_time": "Dinner time (HH:MM)",
+          "calendar_minutes": "Event duration (minutes)"
+        }
+      }
     }
   }
 }

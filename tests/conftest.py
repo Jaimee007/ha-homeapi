@@ -12,7 +12,6 @@ from pathlib import Path
 HERE = Path(__file__).parent
 LOGIC = HERE.parent / "custom_components" / "homeapi" / "logic"
 
-sys.path.insert(0, str(HERE))  # for `fakes`
 
 spec = importlib.util.spec_from_file_location("logic", LOGIC / "__init__.py", submodule_search_locations=[str(LOGIC)])
 module = importlib.util.module_from_spec(spec)

@@ -106,3 +106,31 @@ enviar_a_bring:
       selector:
         entity:
           domain: todo
+importar_base_de_datos:
+  fields:
+    fichero:
+      required: true
+      example: homeapi/copia_para_ha.db
+      selector: {text: {}}
+    reemplazar:
+      default: false
+      selector: {boolean: {}}
+sincronizar_calendario:
+  fields:
+    mes:
+      selector: {number: {min: 1, max: 12, mode: box}}
+    ano:
+      selector: {number: {min: 2020, max: 2100, mode: box}}
+estado_calendario: {}
+descargar_imagenes: {}
+buscar_imagenes:
+  fields:
+    texto:
+      selector: {text: {}}
+asignar_imagen:
+  fields:
+    ingrediente_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+    imagen:
+      selector: {text: {}}
