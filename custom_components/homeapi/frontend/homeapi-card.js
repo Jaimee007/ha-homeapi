@@ -108,7 +108,7 @@ const STYLE = `
   .thumb { width: 36px; height: 36px; flex: 0 0 36px; object-fit: contain; border-radius: 8px; background: var(--hg-tint); }
   .thumb.none { display: inline-block; }
   .thumb[hidden] { display: none; }
-  .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 8px 0; }
+  .imgs { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 8px 0; }
   .imgs button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font: inherit; font-size: .72rem;
     border: 1.5px solid var(--hg-line); border-radius: 12px; background: var(--hg-glass); color: var(--primary-text-color); cursor: pointer; }
   .imgs button[aria-pressed="true"] { border-color: #4f8fc0; }
@@ -142,7 +142,7 @@ class HomeApiCard extends HTMLElement {
     this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", qing: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
     this._renaming = null; // ingredient id being renamed
     this._imgFor = null; // ingredient id whose picture is being chosen
-    this._imgResults = []; // pictures found for the search text: [{ imagen, nombre }]
+    this._imgAll = []; // every picture available: [{ imagen, nombre }]; the search text filters it here, no round trip
     this._ings = []; // ingredients of the dish being edited: [{ id | null (new), nombre, spec }]
     this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
     this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
@@ -366,19 +366,16 @@ class HomeApiCard extends HTMLElement {
   }
 
   // hass.callService(domain, service, data, target, notifyOnError, returnResponse): the response is the 6th argument.
-  /** The pictures matching the search text (accents and case ignored), asked to the integration. */
-  async _searchImages() {
-    const texto = this._form.qimg || "";
+  /** Every picture available, asked once when the picker opens; typing then filters them locally. */
+  async _loadImages() {
     try {
-      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto }, undefined, true, true);
-      if ((this._form.qimg || "") !== texto) return; // a newer search is on its way
-      this._imgResults = res?.response?.resultados ?? [];
-      this._imgTotal = res?.response?.total ?? 0;
+      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto: "" }, undefined, true, true);
+      this._imgAll = res?.response?.resultados ?? [];
     } catch (err) {
-      this._imgResults = [];
-      this._error = err?.message || "No he podido buscar imágenes.";
+      this._imgAll = [];
+      this._error = err?.message || "No he podido cargar las imágenes.";
     }
-    this._render({ keepFocus: "qimg" });
+    this._render();
   }
 
   /** A small picture of an ingredient, or nothing when it has none (or the file is missing: see the error listener). */
@@ -417,10 +414,7 @@ class HomeApiCard extends HTMLElement {
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
     if (f === "q" || f === "qi" || f === "qing") this._render({ keepFocus: f });
-    if (f === "qimg") {
-      clearTimeout(this._imgTimer);
-      this._imgTimer = setTimeout(() => this._searchImages(), 250);
-    }
+    if (f === "qimg") this._render({ keepFocus: "qimg" });
   }
 
   async _onClick(e) {
@@ -541,9 +535,8 @@ class HomeApiCard extends HTMLElement {
       case "img-open": {
         this._imgFor = Number(id);
         this._form.qimg = "";
-        this._imgResults = [];
         this._render();
-        return this._searchImages();
+        return this._loadImages();
       }
       case "img-close":
         this._imgFor = null;
@@ -796,18 +789,20 @@ class HomeApiCard extends HTMLElement {
   _renderImagePicker(data) {
     const ing = data.ingredientes.find((i) => i.id === this._imgFor);
     if (!ing) return "";
-    const cells = this._imgResults
+    const found = filterIngredients(this._imgAll, this._form.qimg || "");
+    const cells = found
       .map((r) => `<button data-a="img-set" data-file="${esc(r.imagen)}" aria-pressed="${r.imagen === ing.imagen}" title="${esc(r.nombre)}">
           <img src="${IMAGES_URL}/${esc(r.imagen)}" alt="" loading="lazy" /><span>${esc(r.nombre)}</span></button>`)
       .join("");
-    const none = this._imgTotal
+    const none = this._imgAll.length
       ? "Ninguna imagen coincide."
       : "Aún no hay imágenes: pulsa «Descargar imágenes de Bring!» (también puedes dejar tus PNG en www/homeapi/items/).";
     return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
         <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
           ${ing.imagen ? `<button class="btn ghost" data-a="img-set" data-file="">Quitar</button>` : ""}
           <button class="btn ghost" data-a="img-close">Cerrar</button></div>
-        <input type="text" data-f="qimg" placeholder="Buscar imagen (p. ej. lechuga)" value="${esc(this._form.qimg || "")}" />
+        <input type="text" data-f="qimg" placeholder="Escribe para filtrar o desplázate por todas" value="${esc(this._form.qimg || "")}" />
+        <div class="meta">${found.length === this._imgAll.length ? `${found.length} imágenes` : `${found.length} de ${this._imgAll.length}`}</div>
         <div class="imgs">${cells || `<span class="meta">${none}</span>`}</div></div>`;
   }
 

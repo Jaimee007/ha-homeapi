@@ -95,8 +95,8 @@ async def set_image(store: Store, ingredient_id: int, image: str | None) -> dict
 
 async def search_images(hass: HomeAssistant, query: str) -> dict:
     catalog = await hass.async_add_executor_job(_full_catalog, hass)
-    if not query.strip():
-        return {"resultados": catalog[:60], "total": len(catalog)}
+    if not query.strip():  # no text: the whole catalog (a few hundred small entries), so the card can scroll and filter it
+        return {"resultados": catalog, "total": len(catalog)}
     return {"resultados": search_catalog(catalog, query), "total": len(catalog)}
 
 
