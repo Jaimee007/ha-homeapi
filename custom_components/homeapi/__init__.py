@@ -76,6 +76,11 @@ SERVICES: dict[str, vol.Schema] = {
     "crear_categoria": vol.Schema({vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1))}),
     "borrar_categoria": vol.Schema({vol.Required("categoria_id"): vol.Coerce(int)}),
     "crear_ingrediente": vol.Schema({vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1))}),
+    "editar_ingrediente": vol.Schema(
+        {vol.Required("ingrediente_id"): vol.Coerce(int), vol.Required("nombre"): vol.All(cv.string, vol.Length(min=1))}
+    ),
+    "borrar_ingrediente": vol.Schema({vol.Required("ingrediente_id"): vol.Coerce(int)}),
+    "enviar_a_bring": vol.Schema({vol.Required("plato_ids"): vol.All(IDS, vol.Length(min=1))}),
 }
 
 

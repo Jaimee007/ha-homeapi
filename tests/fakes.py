@@ -23,6 +23,8 @@ class FakeHomeApi:
         }
         self.menu: dict[int, dict] = {}
         self.calls: list[tuple[str, str]] = []
+        self.bring_requests: list[dict] = []
+        self.bring_errors: list[str] = []
         self.fail_put: set[int] = set()  # ids of menu rows whose PUT answers 500
         self._next = {"meal": 3, "menu": 1, "category": 3}
 
@@ -63,6 +65,9 @@ class FakeHomeApi:
         r.add_delete("/categories/{id}", self.delete_category)
         r.add_get("/ingredients/", self.list_ingredients)
         r.add_post("/ingredients/", self.create_ingredient)
+        r.add_put("/ingredients/{id}", self.update_ingredient)
+        r.add_delete("/ingredients/{id}", self.delete_ingredient)
+        r.add_post("/bring/add-recipe-ingredients", self.bring_add)
         r.add_get("/meals/", self.list_meals)
         r.add_get("/meals/{id}", self.get_meal)
         r.add_post("/meals/", self.create_meal)
@@ -166,3 +171,32 @@ class FakeHomeApi:
         row["meal_lunch_id"] = body.get("meal_lunch_id")
         row["meal_dinner_id"] = body.get("meal_dinner_id")
         return web.json_response(self._menu_out(row))
+
+    async def update_ingredient(self, req):
+        item = next((i for i in self.ingredients if i["id"] == int(req.match_info["id"])), None)
+        if item is None:
+            return web.json_response({"detail": "Ingrediente no encontrado"}, status=404)
+        nombre = (await req.json())["nombre"]
+        if any(i["nombre"] == nombre and i is not item for i in self.ingredients):
+            return web.json_response({"detail": f"Ingrediente '{nombre}' ya existe"}, status=400)
+        item["nombre"] = nombre
+        return web.json_response(item)
+
+    async def delete_ingredient(self, req):
+        ingredient_id = int(req.match_info["id"])
+        if not any(i["id"] == ingredient_id for i in self.ingredients):
+            return web.json_response({"detail": "Ingrediente no encontrado"}, status=404)
+        self.ingredients = [i for i in self.ingredients if i["id"] != ingredient_id]
+        for meal in self.meals.values():  # the real API cascades the delete to the meals
+            meal["ingredients"] = [i for i in meal["ingredients"] if i["ingredient_id"] != ingredient_id]
+        return web.Response(status=204)
+
+    async def bring_add(self, req):
+        body = await req.json()
+        self.bring_requests.append(body)
+        added = [
+            {"meal_id": mid, "ingredient_id": i["ingredient_id"], "name": i["nombre"], "spec": i.get("spec") or None}
+            for mid in body["meal_ids"]
+            for i in (self.meals.get(mid) or {}).get("ingredients", [])
+        ]
+        return web.json_response({"added": added, "skipped_duplicates": [], "errors": self.bring_errors})

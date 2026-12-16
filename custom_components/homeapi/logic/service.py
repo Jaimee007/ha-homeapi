@@ -42,6 +42,13 @@ async def dispatch(client: HomeApiClient, service: str, data: Mapping[str, Any])
             await client.delete_category(data["categoria_id"])
         case "crear_ingrediente":
             return {"ingrediente_id": (await client.create_ingredient(data["nombre"])).id}
+        case "editar_ingrediente":
+            await client.rename_ingredient(data["ingrediente_id"], data["nombre"])
+        case "borrar_ingrediente":
+            await client.delete_ingredient(data["ingrediente_id"])
+        case "enviar_a_bring":
+            sent = await client.send_to_bring(list(data["plato_ids"]))
+            return {"anadidos": sent["added"], "errores": sent["errors"]}
         case _:
             raise ValueError(f"unknown service {service!r}")
     return {}

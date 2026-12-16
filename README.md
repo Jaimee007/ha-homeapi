@@ -4,7 +4,8 @@ Home Assistant integration for [HomeAPI](https://github.com/Jaimee007/HomeAPI), 
 the API over the local network (no Cloudflare Tunnel needed) and gives Home Assistant:
 
 - a **card** with a two-week grid (tap a lunch or dinner to pick a dish), a dish manager (search, create, edit,
-  delete) and a category manager;
+  delete), an ingredient manager, a category manager and a **Bring!** tab (send the shopping to Bring!, and view and
+  edit the Bring! list);
 - a **calendar** (`calendar.homeapi_menu`) with one event per meal;
 - **sensors** for today's and tomorrow's lunch and dinner, and the number of dishes and categories;
 - **services** to do the same from automations, scripts or voice.
@@ -31,7 +32,19 @@ The integration serves the card itself, so no dashboard resource is needed:
 ```yaml
 type: custom:homeapi-card
 title: Menú semanal   # optional
+bring_entity: todo.bring   # optional, see below
 ```
+
+### Bring!
+
+The **Bring!** tab has two parts:
+
+- **Send to Bring!** ticks dishes planned from today on and adds their ingredients to the list. This goes through
+  HomeAPI (`homeapi.enviar_a_bring`), which logs in to Bring! with the `BRING_EMAIL` / `BRING_PASSWORD` set on the
+  server. Quantities of an item already on the list are added up, so sending the same dish twice doubles them.
+- **Bring! list** shows the list and lets you add, edit, tick off and remove items. It needs Home Assistant's own
+  [Bring! integration](https://www.home-assistant.io/integrations/bring/), which exposes the list as a `todo.*` entity;
+  put that entity in `bring_entity`. Without it the tab only sends.
 
 The card reads `sensor.homeapi_datos` and writes only through the `homeapi.*` services.
 
@@ -59,6 +72,9 @@ The data is polled every 5 minutes and right after every change made through a s
 | `homeapi.borrar_plato` | `plato_id` |
 | `homeapi.crear_categoria` / `homeapi.borrar_categoria` | `nombre` / `categoria_id` |
 | `homeapi.crear_ingrediente` | `nombre` |
+| `homeapi.editar_ingrediente` | `ingrediente_id`, `nombre` (renames it in every dish that uses it) |
+| `homeapi.borrar_ingrediente` | `ingrediente_id` (it also disappears from the dishes that use it) |
+| `homeapi.enviar_a_bring` | `plato_ids`; answers `anadidos` (names) and `errores` |
 
 Changing one meal of a day never clears the other: the integration reads the day first and sends both.
 

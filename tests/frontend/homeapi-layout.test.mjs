@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   dayParts,
+  filterIngredients,
+  ingredientUsage,
+  plannedMeals,
   dropPlan,
   esc,
   isDrag,
@@ -122,4 +125,34 @@ test("edgeScrollSpeed is 0 in the middle, grows towards the edges and caps at ma
   assert.ok(edgeScrollSpeed(780, 0, 800) > edgeScrollSpeed(740, 0, 800));
   assert.equal(edgeScrollSpeed(900, 0, 800), 16);
   assert.equal(edgeScrollSpeed(100, 56, 700), -Math.round(16 * (56 + 72 - 100) / 72)); // a scroller that starts below the page top
+});
+
+test("plannedMeals lists each dish once, from today on, with all its slots", () => {
+  const dias = [
+    { fecha: "2026-12-13", comida: { id: 9, nombre: "Pasado" }, cena: null },
+    { fecha: "2026-12-14", comida: { id: 1, nombre: "Pasta" }, cena: { id: 2, nombre: "Sopa" } },
+    { fecha: "2026-12-15", comida: { id: 1, nombre: "Pasta" }, cena: null },
+  ];
+  const planned = plannedMeals(dias, "2026-12-14");
+  assert.deepEqual(planned.map((m) => m.id), [1, 2]);
+  assert.deepEqual(planned[0].cuando, [{ fecha: "2026-12-14", momento: "comida" }, { fecha: "2026-12-15", momento: "comida" }]);
+});
+
+test("ingredientUsage counts the dishes that use each ingredient", () => {
+  const usage = ingredientUsage([
+    { ingredientes: [{ id: 1 }, { id: 2 }] },
+    { ingredientes: [{ id: 1 }] },
+    { ingredientes: [] },
+  ]);
+  assert.equal(usage.get(1), 2);
+  assert.equal(usage.get(2), 1);
+  assert.equal(usage.get(3), undefined);
+});
+
+test("filterIngredients ignores accents and case and needs every word", () => {
+  const list = [{ nombre: "Pimentón dulce" }, { nombre: "Pimiento rojo" }, { nombre: "Harina" }];
+  assert.deepEqual(filterIngredients(list, "PIMENTON").map((i) => i.nombre), ["Pimentón dulce"]);
+  assert.deepEqual(filterIngredients(list, "pim").length, 2);
+  assert.deepEqual(filterIngredients(list, "pim rojo").map((i) => i.nombre), ["Pimiento rojo"]);
+  assert.equal(filterIngredients(list, "").length, 3);
 });

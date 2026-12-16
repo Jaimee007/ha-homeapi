@@ -83,3 +83,21 @@ mover_plato:
       selector:
         select:
           options: [comida, cena]
+editar_ingrediente:
+  fields:
+    ingrediente_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+    nombre:
+      required: true
+      selector: {text: {}}
+borrar_ingrediente:
+  fields:
+    ingrediente_id:
+      required: true
+      selector: {number: {min: 1, mode: box}}
+enviar_a_bring:
+  fields:
+    plato_ids:
+      required: true
+      selector: {object: {}}

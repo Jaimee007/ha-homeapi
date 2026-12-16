@@ -110,5 +110,33 @@ export function parseStepLines(text) {
   return text.split("\n").map((l) => l.trim()).filter(Boolean);
 }
 
+/** The dishes planned from `hoy` on, each once, with the slots they are planned in: what "send to Bring!" offers. */
+export function plannedMeals(dias, hoy) {
+  const byId = new Map();
+  for (const d of dias) {
+    if (d.fecha < hoy) continue;
+    for (const momento of ["comida", "cena"]) {
+      const meal = d[momento];
+      if (!meal) continue;
+      if (!byId.has(meal.id)) byId.set(meal.id, { id: meal.id, nombre: meal.nombre, cuando: [] });
+      byId.get(meal.id).cuando.push({ fecha: d.fecha, momento });
+    }
+  }
+  return [...byId.values()];
+}
+
+/** How many dishes use each ingredient: Map(ingredient id -> number of dishes). */
+export function ingredientUsage(platos) {
+  const usage = new Map();
+  for (const m of platos) for (const i of m.ingredientes) usage.set(i.id, (usage.get(i.id) || 0) + 1);
+  return usage;
+}
+
+/** Ingredients whose name contains every word of `query`, accents and case ignored. */
+export function filterIngredients(ingredientes, query = "") {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return ingredientes.filter((i) => words.every((w) => fold(i.nombre).includes(w)));
+}
+
 export const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

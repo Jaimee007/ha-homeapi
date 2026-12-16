@@ -102,3 +102,31 @@ async def test_set_slot_with_an_unknown_meal_is_a_404_and_writes_nothing(api):
     assert err.value.status == 404
     assert "Comida no encontrada" in str(err.value)
     assert api.menu == {}
+
+
+async def test_rename_and_delete_ingredient(api):
+    made = await api.client.create_ingredient("Harina")
+    renamed = await api.client.rename_ingredient(made.id, "Harina de trigo")
+    assert renamed.nombre == "Harina de trigo"
+    with pytest.raises(ApiError) as err:
+        await api.client.rename_ingredient(made.id, "Huevos")  # taken by another ingredient
+    assert err.value.status == 400
+    assert "ya existe" in str(err.value)
+    await api.client.delete_ingredient(made.id)
+    with pytest.raises(ApiError) as err:
+        await api.client.delete_ingredient(made.id)
+    assert err.value.status == 404
+
+
+async def test_deleting_an_ingredient_takes_it_out_of_the_dishes(api):
+    await api.client.delete_ingredient(1)  # "Huevos", used by Macarrones
+    meals = {m.id: m for m in await api.client.meals()}
+    assert meals[2].ingredients == ()
+
+
+async def test_send_to_bring_reports_what_was_added_and_what_failed(api):
+    api.bring_errors = ["Failed to add Huevos: boom"]
+    sent = await api.client.send_to_bring([2])
+    assert api.bring_requests == [{"meal_ids": [2]}]  # no credentials: the API uses its own
+    assert sent == {"added": ["Huevos"], "errors": ["Failed to add Huevos: boom"]}
+

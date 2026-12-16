@@ -10,7 +10,7 @@
 // Sibling modules are imported with this module's own query string (the integration serves
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
-const { dayParts, dropPlan, edgeScrollSpeed, esc, filterMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
+const { dayParts, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, plannedMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
   await import(`./homeapi-layout.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
@@ -26,9 +26,9 @@ const STYLE = `
   ha-card { padding: 16px; overflow: hidden; box-sizing: border-box; max-width: 100%; }
   .head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
   .head h2 { margin: 0; font-size: 1.25rem; font-weight: 500; flex: 1 1 8rem; min-width: 0; }
-  .tabs { display: flex; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; background: var(--hg-glass); padding: 4px; border-radius: 999px;
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; max-width: 100%; flex: 1 1 100%; background: var(--hg-glass); padding: 4px; border-radius: 22px;
     border: 1px solid var(--hg-line); backdrop-filter: blur(6px); }
-  .tabs button { border: 0; background: transparent; color: var(--primary-text-color); padding: 7px 12px; white-space: nowrap;
+  .tabs button { border: 0; background: transparent; color: var(--primary-text-color); padding: 7px 8px; white-space: nowrap; font-size: .85rem; flex: 1 1 auto;
     border-radius: 999px; cursor: pointer; font: inherit; }
   .tabs button[aria-selected="true"] { background: #4f8fc0; color: #fff; font-weight: 700; }
   .summary { display: inline-block; font-size: 12px; font-weight: 700; color: var(--primary-text-color); padding: 6px 12px;
@@ -107,6 +107,7 @@ const STYLE = `
   .chip[aria-pressed="true"] { background: #4f8fc0; color: #fff; border-color: #4f8fc0; }
   .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; background: var(--secondary-background-color); }
   .banner.error { background: var(--error-color, #db4437); color: #fff; }
+  .banner.ok { border: 1.5px solid var(--hg-ok); }
   .empty { color: var(--secondary-text-color); padding: 16px 0; text-align: center; }
   .panel-title { font-weight: 600; font-size: 1.05rem; margin: 0 0 10px; }
   @container (max-width: 700px) {
@@ -121,10 +122,15 @@ class HomeApiCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._screen = "menu"; // "menu" | "platos" | "categorias"
+    this._screen = "menu"; // "menu" | "platos" | "ingredientes" | "categorias" | "bring"
     this._picker = null; // { fecha, momento } while choosing a dish for a slot
     this._editing = null; // null | "new" | meal id
-    this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "" };
+    this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
+    this._renaming = null; // ingredient id being renamed
+    this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
+    this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
+    this._editTodo = null; // uid of the Bring! item being edited
+    this._notice = "";
     this._busy = false;
     this._error = "";
     this._stamp = "";
@@ -275,7 +281,7 @@ class HomeApiCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this._config = { title: "Menú semanal", entity: ENTITY, ...config };
+    this._config = { title: "Menú semanal", entity: ENTITY, bring_entity: "", ...config };
     this._stamp = "";
     this._render();
   }
@@ -284,10 +290,12 @@ class HomeApiCard extends HTMLElement {
     this._hass = hass;
     const state = hass.states[this._config?.entity ?? ENTITY];
     // Re-render only when the data changed: a render on every state tick would steal focus from the inputs.
-    const stamp = state ? `${state.last_updated}` : "missing";
+    const todo = this._config?.bring_entity ? hass.states[this._config.bring_entity] : null;
+    const stamp = `${state ? state.last_updated : "missing"}|${todo ? todo.last_updated : ""}`;
     if (stamp !== this._stamp) {
       this._stamp = stamp;
       this._render();
+      if (this._screen === "bring" && todo) this._loadTodo();
     }
   }
 
@@ -305,9 +313,45 @@ class HomeApiCard extends HTMLElement {
 
   // Services -------------------------------------------------------------------------------------------------
 
+  /** The Bring! list from the todo entity (the official Bring! integration). Not rendered: callers decide when. */
+  async _fetchTodo() {
+    const entity = this._config?.bring_entity;
+    if (!entity || !this._hass) return;
+    try {
+      const r = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
+      this._todo = { items: (r.items || []).filter((i) => i.status === "needs_action"), loaded: true, error: "" };
+    } catch (err) {
+      this._todo = { items: [], loaded: true, error: err?.message || "No he podido leer la lista de Bring!." };
+    }
+  }
+
+  async _loadTodo() {
+    await this._fetchTodo();
+    // Do not rebuild the card under a field somebody is typing in: the list is already stored for the next render.
+    if (!this.shadowRoot.activeElement?.matches?.("[data-f]")) this._render();
+  }
+
+  async _todoCall(service, data) {
+    this._busy = true;
+    this._error = "";
+    this._render();
+    try {
+      await this._hass.callService("todo", service, data, { entity_id: this._config.bring_entity });
+      await this._fetchTodo();
+      return true;
+    } catch (err) {
+      this._error = err?.message || "No he podido cambiar la lista de Bring!.";
+      return false;
+    } finally {
+      this._busy = false;
+      this._render();
+    }
+  }
+
   async _call(service, data) {
     this._busy = true;
     this._error = "";
+    this._notice = "";
     this._render();
     try {
       const res = await this._hass.callService("homeapi", service, data, undefined, true);
@@ -328,7 +372,7 @@ class HomeApiCard extends HTMLElement {
     if (!f) return;
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
-    if (f === "q") this._render({ keepFocus: "q" });
+    if (f === "q" || f === "qi") this._render({ keepFocus: f });
   }
 
   async _onClick(e) {
@@ -342,8 +386,13 @@ class HomeApiCard extends HTMLElement {
         this._moving = null;
         this._picker = null;
         this._editing = null;
+        this._renaming = null;
+        this._editTodo = null;
         this._error = "";
-        return this._render();
+        this._notice = "";
+        this._render();
+        if (this._screen === "bring") this._loadTodo();
+        return;
       case "slot":
         if (this._moving) return this._finishMove({ fecha, momento });
         this._picker = { fecha, momento };
@@ -405,6 +454,89 @@ class HomeApiCard extends HTMLElement {
         if (await this._call("crear_categoria", { nombre })) this._form.categoria = "";
         return this._render();
       }
+      case "add-ing": {
+        const nombre = this._form.qi.trim();
+        if (!nombre) return;
+        if (this._data.ingredientes.some((i) => i.nombre.toLowerCase() === nombre.toLowerCase())) {
+          this._error = `«${nombre}» ya existe.`;
+          return this._render();
+        }
+        if (await this._call("crear_ingrediente", { nombre })) this._form.qi = "";
+        return this._render();
+      }
+      case "rename-ing": {
+        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
+        this._renaming = ing.id;
+        this._form.renombrar = ing.nombre;
+        return this._render();
+      }
+      case "save-ing": {
+        const nombre = this._form.renombrar.trim();
+        if (!nombre) return;
+        if (await this._call("editar_ingrediente", { ingrediente_id: this._renaming, nombre })) this._renaming = null;
+        return this._render();
+      }
+      case "cancel-ing":
+        this._renaming = null;
+        return this._render();
+      case "delete-ing": {
+        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
+        const uses = ingredientUsage(this._data.platos).get(ing.id) || 0;
+        const warning = uses ? ` Se quitará de ${uses} ${uses === 1 ? "plato" : "platos"}.` : "";
+        if (!confirm(`¿Borrar el ingrediente «${ing.nombre}»?${warning}`)) return;
+        if (await this._call("borrar_ingrediente", { ingrediente_id: ing.id })) this._renaming = null;
+        return this._render();
+      }
+      case "bring-toggle": {
+        const meal = Number(id);
+        this._bringSel.has(meal) ? this._bringSel.delete(meal) : this._bringSel.add(meal);
+        return this._render();
+      }
+      case "bring-all": {
+        const all = plannedMeals(this._data.dias, this._data.hoy).map((m) => m.id);
+        this._bringSel = this._bringSel.size === all.length ? new Set() : new Set(all);
+        return this._render();
+      }
+      case "bring-send": {
+        if (!this._bringSel.size) return;
+        const res = await this._call("enviar_a_bring", { plato_ids: [...this._bringSel] });
+        if (!res) return;
+        const n = res.anadidos.length;
+        if (res.errores.length) this._error = `Bring! respondió con errores: ${res.errores.join(" · ")}`;
+        else this._bringSel = new Set();
+        this._notice = `${n} ${n === 1 ? "ingrediente enviado" : "ingredientes enviados"} a Bring!.`;
+        if (this._config.bring_entity) await this._loadTodo();
+        return this._render();
+      }
+      case "todo-add": {
+        const item = this._form.bnombre.trim();
+        if (!item) return;
+        const data = { item };
+        if (this._form.bspec.trim()) data.description = this._form.bspec.trim();
+        if (await this._todoCall("add_item", data)) this._form.bnombre = this._form.bspec = "";
+        return;
+      }
+      case "todo-done":
+        return void (await this._todoCall("update_item", { item: id, status: "completed" }));
+      case "todo-edit": {
+        const it = this._todo.items.find((i) => i.uid === id);
+        this._editTodo = id;
+        this._form.enombre = it?.summary || "";
+        this._form.espec = it?.description || "";
+        return this._render();
+      }
+      case "todo-save": {
+        const nombre = this._form.enombre.trim();
+        if (!nombre) return;
+        if (await this._todoCall("update_item", { item: this._editTodo, rename: nombre, description: this._form.espec.trim() })) this._editTodo = null;
+        return;
+      }
+      case "todo-remove":
+        if (await this._todoCall("remove_item", { item: [this._editTodo] })) this._editTodo = null;
+        return;
+      case "todo-cancel":
+        this._editTodo = null;
+        return this._render();
       case "delete-cat": {
         const c = this._data.categorias.find((x) => x.id === Number(id));
         if (confirm(`¿Borrar la categoría «${c.nombre}»?`)) await this._call("borrar_categoria", { categoria_id: c.id });
@@ -454,13 +586,18 @@ class HomeApiCard extends HTMLElement {
         ? this._renderMenu(data)
         : this._screen === "platos"
           ? this._renderMeals(data)
-          : this._renderCategories(data);
+          : this._screen === "ingredientes"
+            ? this._renderIngredients(data)
+            : this._screen === "bring"
+              ? this._renderBring(data)
+              : this._renderCategories(data);
     const tab = (s, label) =>
       `<button data-a="tab" data-screen="${s}" role="tab" aria-selected="${this._screen === s}">${label}</button>`;
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card>
       <div class="head"><h2>${esc(this._config.title)}</h2>
-        <div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("platos", "Platos")}${tab("categorias", "Categorías")}</div></div>
+        <div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("platos", "Platos")}${tab("ingredientes", "Ingredientes")}${tab("categorias", "Categorías")}${tab("bring", "Bring!")}</div></div>
       ${this._error ? `<div class="banner error" role="alert">${esc(this._error)}</div>` : ""}
+      ${this._notice ? `<div class="banner ok" role="status">${esc(this._notice)}</div>` : ""}
       <div class="wrap">${body}</div></ha-card>`;
     if (keepFocus) {
       const input = this.shadowRoot.querySelector(`[data-f="${keepFocus}"]`);
@@ -568,6 +705,85 @@ class HomeApiCard extends HTMLElement {
         ${isNew ? "" : `<button class="btn danger" data-a="delete-meal" data-id="${this._editing}">Borrar</button>`}</div>`;
   }
 
+  _renderIngredients(data) {
+    const usage = ingredientUsage(data.platos);
+    const list = filterIngredients(data.ingredientes, this._form.qi);
+    const typed = this._form.qi.trim();
+    const exists = data.ingredientes.some((i) => i.nombre.toLowerCase() === typed.toLowerCase());
+    const rows = list
+      .map((i) => {
+        if (this._renaming === i.id) {
+          return `<div class="item"><input type="text" data-f="renombrar" value="${esc(this._form.renombrar)}" aria-label="Nuevo nombre" />
+            <button class="btn" data-a="save-ing" ${this._busy ? "disabled" : ""}>Guardar</button>
+            <button class="btn ghost" data-a="cancel-ing">Cancelar</button></div>`;
+        }
+        const n = usage.get(i.id) || 0;
+        return `<div class="item"><span class="name">${esc(i.nombre)}
+            <div class="meta">${n ? `En ${n} ${n === 1 ? "plato" : "platos"}` : "Sin usar"}</div></span>
+          <button class="btn ghost" data-a="rename-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Renombrar</button>
+          <button class="btn danger" data-a="delete-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Borrar</button></div>`;
+      })
+      .join("");
+    return `<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
+        <button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></div>
+      <p class="hint">Los ingredientes se reutilizan entre platos. Al crear un plato también se crean solos si escribes uno nuevo.</p>
+      <div class="list">${rows || `<div class="empty">${typed ? "Ningún ingrediente coincide." : "No hay ingredientes."}</div>`}</div>`;
+  }
+
+  _renderBring(data) {
+    const planned = plannedMeals(data.dias, data.hoy);
+    const picked = planned.filter((m) => this._bringSel.has(m.id)).length;
+    const when = (m) =>
+      m.cuando
+        .map((c) => {
+          const p = dayParts(c.fecha);
+          return `${p.weekday} ${p.day} ${p.month} (${SLOT_LABEL[c.momento].toLowerCase()})`;
+        })
+        .join(" · ");
+    const rows = planned
+      .map(
+        (m) => `<div class="item"><span class="name">${esc(m.nombre)}<div class="meta">${esc(when(m))}</div></span>
+          <button class="chip" data-a="bring-toggle" data-id="${m.id}" aria-pressed="${this._bringSel.has(m.id)}">${this._bringSel.has(m.id) ? "✓ Incluido" : "Incluir"}</button></div>`,
+      )
+      .join("");
+    const send = `<p class="panel-title">Enviar a Bring!</p>
+      <p class="hint">Elige los platos planificados desde hoy. Se añaden sus ingredientes a la lista; si ya están, se suman las cantidades (enviar dos veces el mismo plato las duplica).</p>
+      <div class="list">${rows || `<div class="empty">No hay platos planificados desde hoy.</div>`}</div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" data-a="bring-send" ${this._busy || !picked ? "disabled" : ""}>Enviar ${picked || ""} ${picked === 1 ? "plato" : "platos"} a Bring!</button>
+        ${planned.length ? `<button class="btn ghost" data-a="bring-all">${picked === planned.length ? "Quitar todos" : "Seleccionar todos"}</button>` : ""}</div>`;
+    return send + this._renderTodo();
+  }
+
+  _renderTodo() {
+    const entity = this._config.bring_entity;
+    const head = `<p class="panel-title" style="margin-top:22px">Lista de Bring!</p>`;
+    if (!entity) {
+      return `${head}<p class="hint">Para ver y editar aquí la lista: añade en Home Assistant la integración oficial «Bring!» y pon su entidad en la tarjeta (<code>bring_entity: todo.…</code>).</p>`;
+    }
+    if (!this._hass?.states[entity]) return `${head}<div class="banner error">No encuentro <code>${esc(entity)}</code>.</div>`;
+    if (!this._todo.loaded) return `${head}<div class="empty">Cargando…</div>`;
+    if (this._todo.error) return `${head}<div class="banner error" role="alert">${esc(this._todo.error)}</div>`;
+    const rows = this._todo.items
+      .map((it) => {
+        if (this._editTodo === it.uid) {
+          return `<div class="item" style="flex-wrap:wrap"><input type="text" data-f="enombre" value="${esc(this._form.enombre)}" aria-label="Nombre" style="flex:1 1 10rem" />
+            <input type="text" data-f="espec" value="${esc(this._form.espec)}" placeholder="Cantidad" aria-label="Cantidad" style="flex:1 1 6rem" />
+            <button class="btn" data-a="todo-save" ${this._busy ? "disabled" : ""}>Guardar</button>
+            <button class="btn danger" data-a="todo-remove" ${this._busy ? "disabled" : ""}>Quitar</button>
+            <button class="btn ghost" data-a="todo-cancel">Cancelar</button></div>`;
+        }
+        return `<div class="item"><span class="name">${esc(it.summary)}${it.description ? `<div class="meta">${esc(it.description)}</div>` : ""}</span>
+          <button class="btn ghost" data-a="todo-edit" data-id="${esc(it.uid)}" ${this._busy ? "disabled" : ""}>Editar</button>
+          <button class="btn" data-a="todo-done" data-id="${esc(it.uid)}" ${this._busy ? "disabled" : ""}>Hecho</button></div>`;
+      })
+      .join("");
+    return `${head}<div class="row"><input type="text" data-f="bnombre" placeholder="Añadir a la lista" value="${esc(this._form.bnombre)}" />
+        <input type="text" data-f="bspec" placeholder="Cantidad (opcional)" value="${esc(this._form.bspec)}" style="flex:0 1 9rem" />
+        <button class="btn" data-a="todo-add" ${this._busy ? "disabled" : ""}>Añadir</button></div>
+      <div class="list">${rows || `<div class="empty">La lista está vacía.</div>`}</div>`;
+  }
+
   _renderCategories(data) {
     const rows = data.categorias
       .map(
@@ -583,4 +799,4 @@ class HomeApiCard extends HTMLElement {
 
 customElements.define("homeapi-card", HomeApiCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "homeapi-card", name: "HomeAPI", description: "Menú semanal: asigna comidas y cenas, y gestiona platos y categorías." });
+window.customCards.push({ type: "homeapi-card", name: "HomeAPI", description: "Menú semanal: asigna comidas y cenas, gestiona platos, ingredientes y categorías, y envía la compra a Bring!." });
