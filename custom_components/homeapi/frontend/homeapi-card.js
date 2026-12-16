@@ -365,11 +365,12 @@ class HomeApiCard extends HTMLElement {
     }
   }
 
+  // hass.callService(domain, service, data, target, notifyOnError, returnResponse): the response is the 6th argument.
   /** The pictures matching the search text (accents and case ignored), asked to the integration. */
   async _searchImages() {
     const texto = this._form.qimg || "";
     try {
-      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto }, undefined, true);
+      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto }, undefined, true, true);
       if ((this._form.qimg || "") !== texto) return; // a newer search is on its way
       this._imgResults = res?.response?.resultados ?? [];
       this._imgTotal = res?.response?.total ?? 0;
@@ -391,7 +392,7 @@ class HomeApiCard extends HTMLElement {
     this._notice = "";
     this._render();
     try {
-      const res = await this._hass.callService("homeapi", service, data, undefined, true);
+      const res = await this._hass.callService("homeapi", service, data, undefined, true, true);
       return res?.response ?? {};
     } catch (err) {
       this._error = err?.message || "No he podido hacer el cambio. Revisa antes de repetirlo.";
