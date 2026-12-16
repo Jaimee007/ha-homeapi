@@ -125,8 +125,9 @@ class HomeApiCard extends HTMLElement {
     this._screen = "menu"; // "menu" | "platos" | "ingredientes" | "categorias" | "bring"
     this._picker = null; // { fecha, momento } while choosing a dish for a slot
     this._editing = null; // null | "new" | meal id
-    this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
+    this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", qing: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
     this._renaming = null; // ingredient id being renamed
+    this._ings = []; // ingredients of the dish being edited: [{ id | null (new), nombre, spec }]
     this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
     this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
     this._editTodo = null; // uid of the Bring! item being edited
@@ -368,11 +369,17 @@ class HomeApiCard extends HTMLElement {
   // Events ---------------------------------------------------------------------------------------------------
 
   _onInput(e) {
+    if (e.target.dataset?.spec !== undefined) {
+      // The quantity of a selected ingredient: stored as typed, no re-render (it would take the focus away).
+      const row = this._ings[Number(e.target.dataset.spec)];
+      if (row) row.spec = e.target.value;
+      return;
+    }
     const f = e.target.dataset?.f;
     if (!f) return;
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
-    if (f === "q" || f === "qi") this._render({ keepFocus: f });
+    if (f === "q" || f === "qi" || f === "qing") this._render({ keepFocus: f });
   }
 
   async _onClick(e) {
@@ -425,12 +432,14 @@ class HomeApiCard extends HTMLElement {
         return this._render();
       case "new-meal":
         this._editing = "new";
-        this._form = { ...this._form, nombre: "", categorias: [], ingredientes: "", pasos: "" };
+        this._form = { ...this._form, nombre: "", categorias: [], ingredientes: "", pasos: "", qing: "" };
+        this._ings = [];
         return this._render();
       case "edit-meal": {
         const m = this._data.platos.find((p) => p.id === Number(id));
         this._editing = m.id;
-        this._form = { ...this._form, nombre: m.nombre, categorias: [...m.categorias], ingredientes: ingredientLines(m.ingredientes), pasos: m.pasos.join("\n") };
+        this._form = { ...this._form, nombre: m.nombre, categorias: [...m.categorias], ingredientes: "", pasos: m.pasos.join("\n"), qing: "" };
+        this._ings = m.ingredientes.map((i) => ({ id: i.id, nombre: i.nombre, spec: i.spec || "" }));
         return this._render();
       }
       case "toggle-cat": {
@@ -454,6 +463,24 @@ class HomeApiCard extends HTMLElement {
         if (await this._call("crear_categoria", { nombre })) this._form.categoria = "";
         return this._render();
       }
+      case "ing-pick": {
+        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
+        if (ing && !this._ings.some((x) => x.id === ing.id)) this._ings.push({ id: ing.id, nombre: ing.nombre, spec: "" });
+        this._form.qing = "";
+        return this._render({ keepFocus: "qing" });
+      }
+      case "ing-new": {
+        const nombre = this._form.qing.trim();
+        if (!nombre) return;
+        const known = this._data.ingredientes.find((i) => i.nombre.toLowerCase() === nombre.toLowerCase());
+        const row = known ? { id: known.id, nombre: known.nombre, spec: "" } : { id: null, nombre, spec: "" };
+        if (!this._ings.some((x) => x.nombre.toLowerCase() === row.nombre.toLowerCase())) this._ings.push(row);
+        this._form.qing = "";
+        return this._render({ keepFocus: "qing" });
+      }
+      case "ing-del":
+        this._ings.splice(Number(el.dataset.idx), 1);
+        return this._render();
       case "add-ing": {
         const nombre = this._form.qi.trim();
         if (!nombre) return;
@@ -551,18 +578,18 @@ class HomeApiCard extends HTMLElement {
       return this._render();
     }
     const names = new Map(this._data.ingredientes.map((i) => [i.nombre.toLowerCase(), i.id]));
-    const wanted = parseIngredientLines(this._form.ingredientes);
     const entries = [];
-    for (const { nombre: n, spec } of wanted) {
-      let id = names.get(n.toLowerCase());
+    for (const row of this._ings) {
+      let id = row.id ?? names.get(row.nombre.toLowerCase());
       if (id == null) {
-        // An ingredient the API does not know yet: create it first, then use its id.
-        const made = await this._call("crear_ingrediente", { nombre: n });
+        // An ingredient chosen as «new»: create it first, then use its id (kept on the row, so a retry does not repeat it).
+        const made = await this._call("crear_ingrediente", { nombre: row.nombre });
         if (!made) return;
         id = made.ingrediente_id;
-        names.set(n.toLowerCase(), id);
+        names.set(row.nombre.toLowerCase(), id);
       }
-      entries.push({ ingredient_id: id, spec });
+      row.id = id;
+      entries.push({ ingredient_id: id, spec: row.spec.trim() });
     }
     const body = { nombre, categorias: this._form.categorias, ingredientes: entries, pasos: parseStepLines(this._form.pasos) };
     const ok =
@@ -694,8 +721,7 @@ class HomeApiCard extends HTMLElement {
       <label for="nombre">Nombre</label>
       <input id="nombre" type="text" data-f="nombre" value="${esc(this._form.nombre)}" />
       <label>Categorías</label><div class="chips">${chips || '<span class="meta">Crea categorías en su pestaña.</span>'}</div>
-      <label for="ing">Ingredientes (uno por línea, «Nombre: cantidad»)</label>
-      <textarea id="ing" data-f="ingredientes">${esc(this._form.ingredientes)}</textarea>
+      <label>Ingredientes</label>${this._renderIngredientPicker(data)}
       <label for="pasos">Pasos (uno por línea)</label>
       <textarea id="pasos" data-f="pasos">${esc(this._form.pasos)}</textarea>
       <div class="row" style="margin-top:12px">
@@ -782,6 +808,30 @@ class HomeApiCard extends HTMLElement {
         <input type="text" data-f="bspec" placeholder="Cantidad (opcional)" value="${esc(this._form.bspec)}" style="flex:0 1 9rem" />
         <button class="btn" data-a="todo-add" ${this._busy ? "disabled" : ""}>Añadir</button></div>
       <div class="list">${rows || `<div class="empty">La lista está vacía.</div>`}</div>`;
+  }
+
+  /** The ingredients of the dish: the chosen ones with their quantity, and a search to pick another or create one. */
+  _renderIngredientPicker(data) {
+    const chosen = this._ings
+      .map(
+        (r, i) => `<div class="item"><span class="name">${esc(r.nombre)}${r.id == null ? ' <span class="meta">(nuevo)</span>' : ""}</span>
+          <input type="text" data-spec="${i}" value="${esc(r.spec)}" placeholder="Cantidad" aria-label="Cantidad de ${esc(r.nombre)}" style="flex:0 1 8rem" />
+          <button class="btn danger" data-a="ing-del" data-idx="${i}" aria-label="Quitar ${esc(r.nombre)}">✕</button></div>`,
+      )
+      .join("");
+    const taken = new Set(this._ings.map((r) => r.nombre.toLowerCase()));
+    const q = this._form.qing.trim();
+    const matches = filterIngredients(data.ingredientes, q).filter((i) => !taken.has(i.nombre.toLowerCase()));
+    const shown = matches.slice(0, 12);
+    const exact = data.ingredientes.some((i) => i.nombre.toLowerCase() === q.toLowerCase()) || taken.has(q.toLowerCase());
+    const chips = shown
+      .map((i) => `<button class="chip" data-a="ing-pick" data-id="${i.id}">${esc(i.nombre)}</button>`)
+      .join("");
+    return `<div class="list">${chosen || '<div class="meta">Aún sin ingredientes.</div>'}</div>
+      <div class="row" style="margin-top:8px"><input type="text" data-f="qing" placeholder="Buscar un ingrediente o escribir uno nuevo" value="${esc(this._form.qing)}" />
+        ${q && !exact ? `<button class="btn ghost" data-a="ing-new">+ Crear «${esc(q)}»</button>` : ""}</div>
+      <div class="chips">${chips || (q ? '<span class="meta">Ninguno coincide.</span>' : "")}</div>
+      ${matches.length > shown.length ? `<div class="meta">Hay ${matches.length - shown.length} más: escribe para filtrar.</div>` : ""}`;
   }
 
   _renderCategories(data) {

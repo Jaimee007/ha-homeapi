@@ -4,7 +4,7 @@ Home Assistant integration for [HomeAPI](https://github.com/Jaimee007/HomeAPI), 
 the API over the local network (no Cloudflare Tunnel needed) and gives Home Assistant:
 
 - a **card** with a two-week grid (tap a lunch or dinner to pick a dish), a dish manager (search, create, edit,
-  delete), an ingredient manager, a category manager and a **Bring!** tab (send the shopping to Bring!, and view and
+  delete; ingredients are picked from the existing ones or created on the spot), an ingredient manager, a category manager and a **Bring!** tab (send the shopping to Bring!, and view and
   edit the Bring! list);
 - a **calendar** (`calendar.homeapi_menu`) with one event per meal;
 - **sensors** for today's and tomorrow's lunch and dinner, and the number of dishes and categories;
