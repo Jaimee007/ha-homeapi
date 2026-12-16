@@ -309,7 +309,9 @@ class HomeApiCard extends HTMLElement {
     // Re-render only when the data changed: a render on every state tick would steal focus from the inputs.
     const todo = this._config?.bring_entity ? hass.states[this._config.bring_entity] : null;
     const stamp = `${state ? state.last_updated : "missing"}|${todo ? todo.last_updated : ""}`;
-    if (stamp !== this._stamp) {
+    // Data arrived while somebody is typing: wait (the stamp is kept, so the next tick after they leave the box renders).
+    const typing = this.shadowRoot.activeElement?.matches?.("[data-f], [data-spec]");
+    if (stamp !== this._stamp && !typing) {
       this._stamp = stamp;
       this._render();
       if (this._screen === "bring" && todo) this._loadTodo();
@@ -413,7 +415,7 @@ class HomeApiCard extends HTMLElement {
     if (!f) return;
     this._form[f] = e.target.value;
     // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
-    if (f === "q" || f === "qi" || f === "qing") this._render({ keepFocus: f });
+    if (f === "q" || f === "qi" || f === "qing") return this._liveUpdate(f);
     if (f === "qimg") return this._updateImageGrid(); // not a full render: rebuilding the text box closes the phone keyboard
   }
 
@@ -660,6 +662,30 @@ class HomeApiCard extends HTMLElement {
   _render({ keepFocus } = {}) {
     if (!this._config) return;
     if (this._drag?.active) { this._dirty = true; return; } // rebuilding now would drop the slot being dragged
+    this.shadowRoot.innerHTML = this._compose();
+    if (keepFocus) {
+      const input = this.shadowRoot.querySelector(`[data-f="${keepFocus}"]`);
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+
+  /**
+   * Typing in a search box: swap only the regions marked `data-live` (the result lists and the buttons that depend on the
+   * text), never the text box. Rebuilding the box loses its focus, which closes the keyboard on a phone.
+   */
+  _liveUpdate(field) {
+    if (!this._config || this._drag?.active) return;
+    const fresh = document.createElement("template");
+    fresh.innerHTML = this._compose(); // a template is inert: nothing loads or runs
+    for (const old of this.shadowRoot.querySelectorAll("[data-live]")) {
+      const next = fresh.content.querySelector(`[data-live="${old.dataset.live}"]`);
+      if (!next) return this._render({ keepFocus: field }); // the screen changed shape: fall back to a full render
+      old.innerHTML = next.innerHTML;
+    }
+  }
+
+  _compose() {
     const data = this._data;
     const body = !data
       ? `<div class="banner error">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</div>`
@@ -674,17 +700,12 @@ class HomeApiCard extends HTMLElement {
               : this._renderCategories(data);
     const tab = (s, label) =>
       `<button data-a="tab" data-screen="${s}" role="tab" aria-selected="${this._screen === s}">${label}</button>`;
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card>
+    return `<style>${STYLE}</style><ha-card>
       <div class="head"><h2>${esc(this._config.title)}</h2>
         <div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("platos", "Platos")}${tab("ingredientes", "Ingredientes")}${tab("categorias", "Categorías")}${tab("bring", "Bring!")}</div></div>
       ${this._error ? `<div class="banner error" role="alert">${esc(this._error)}</div>` : ""}
       ${this._notice ? `<div class="banner ok" role="status">${esc(this._notice)}</div>` : ""}
       <div class="wrap">${body}</div></ha-card>`;
-    if (keepFocus) {
-      const input = this.shadowRoot.querySelector(`[data-f="${keepFocus}"]`);
-      input?.focus();
-      input?.setSelectionRange(input.value.length, input.value.length);
-    }
   }
 
   _slotButton(day, key, label) {
@@ -744,7 +765,7 @@ class HomeApiCard extends HTMLElement {
         ${day?.[momento] ? `<button class="btn ghost" data-a="start-move">Mover o intercambiar</button><button class="btn ghost" data-a="clear">Quitar «${esc(day[momento].nombre)}»</button>` : ""}
         <button class="btn ghost" data-a="close">Cancelar</button></div>
       <div class="chips">${chips}</div>
-      <div class="list">${rows || `<div class="empty">Ningún plato coincide.</div>`}</div>`;
+      <div class="list" data-live="results">${rows || `<div class="empty">Ningún plato coincide.</div>`}</div>`;
   }
 
   _renderMeals(data) {
@@ -764,7 +785,7 @@ class HomeApiCard extends HTMLElement {
     return `<div class="row"><input type="text" data-f="q" placeholder="Buscar plato o ingrediente" value="${esc(this._form.q)}" />
         <button class="btn" data-a="new-meal">+ Nuevo plato</button></div>
       <div class="chips">${chips}</div>
-      <div class="list">${rows || `<div class="empty">No hay platos.</div>`}</div>`;
+      <div class="list" data-live="results">${rows || `<div class="empty">No hay platos.</div>`}</div>`;
   }
 
   _renderMealForm(data) {
@@ -848,11 +869,11 @@ class HomeApiCard extends HTMLElement {
       .join("");
     const without = data.ingredientes.filter((i) => !i.imagen).length;
     return `${this._imgFor != null ? this._renderImagePicker(data) : ""}<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
-        <button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></div>
+        <span data-live="create" style="display:contents"><button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></span></div>
       <p class="hint">Los ingredientes se reutilizan entre platos. Al crear un plato también se crean solos si escribes uno nuevo.</p>
       <div class="row"><button class="btn ghost" data-a="download-imgs" ${this._busy ? "disabled" : ""}>Descargar imágenes de Bring!</button>
         <span class="meta">${without ? `${without} sin imagen: pulsa 🖼 para elegir una.` : "Todos tienen imagen."}</span></div>
-      <div class="list">${rows || `<div class="empty">${typed ? "Ningún ingrediente coincide." : "No hay ingredientes."}</div>`}</div>`;
+      <div class="list" data-live="results">${rows || `<div class="empty">${typed ? "Ningún ingrediente coincide." : "No hay ingredientes."}</div>`}</div>`;
   }
 
   _renderBring(data) {
@@ -929,9 +950,9 @@ class HomeApiCard extends HTMLElement {
       .join("");
     return `<div class="list">${chosen || '<div class="meta">Aún sin ingredientes.</div>'}</div>
       <div class="row" style="margin-top:8px"><input type="text" data-f="qing" placeholder="Buscar un ingrediente o escribir uno nuevo" value="${esc(this._form.qing)}" />
-        ${q && !exact ? `<button class="btn ghost" data-a="ing-new">+ Crear «${esc(q)}»</button>` : ""}</div>
-      <div class="chips">${chips || (q ? '<span class="meta">Ninguno coincide.</span>' : "")}</div>
-      ${matches.length > shown.length ? `<div class="meta">Hay ${matches.length - shown.length} más: escribe para filtrar.</div>` : ""}`;
+        <span data-live="create" style="display:contents">${q && !exact ? `<button class="btn ghost" data-a="ing-new">+ Crear «${esc(q)}»</button>` : ""}</span></div>
+      <div data-live="results"><div class="chips">${chips || (q ? '<span class="meta">Ninguno coincide.</span>' : "")}</div>
+      ${matches.length > shown.length ? `<div class="meta">Hay ${matches.length - shown.length} más: escribe para filtrar.</div>` : ""}</div>`;
   }
 
   _renderCategories(data) {
