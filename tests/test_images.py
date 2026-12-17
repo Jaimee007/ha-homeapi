@@ -67,6 +67,14 @@ def test_bring_items_take_the_ingredient_picture_first_then_the_catalog():
     assert pick_images([], own, catalog) == {}
 
 
+def test_a_picture_chosen_for_the_item_beats_everything_else():
+    catalog = catalog_from_dictionary(DICTIONARY, AVAILABLE)
+    own = {fold("Tomates"): "feldsalat.png"}
+    chosen = {fold("tomates"): "zwiebeln.png"}  # keyed by folded name: case and accents do not matter
+    assert pick_images(["Tomates"], own, catalog, chosen) == {"Tomates": "zwiebeln.png"}
+    assert pick_images(["Tomates"], own, catalog, {}) == {"Tomates": "feldsalat.png"}
+
+
 def test_search_needs_every_word_and_ignores_accents():
     catalog = catalog_from_dictionary(DICTIONARY, AVAILABLE)
     assert [e["nombre"] for e in search_catalog(catalog, "queso par")] == ["Queso Parmesano"]

@@ -108,6 +108,18 @@ async def test_rename_ingredient_shows_in_the_dishes_and_refuses_a_taken_name(st
         await store.rename_ingredient(flour.id, "Huevos camperos")
 
 
+async def test_item_images_are_kept_by_folded_name_and_can_be_removed(store):
+    await store.set_item_image("Pilas", "batterie.png")
+    await store.set_item_image("  PILAS ", "otra.png")  # same item: replaced, not duplicated
+    assert await store.item_images() == {"pilas": "otra.png"}
+    await store.set_item_image("pilas", None)
+    assert await store.item_images() == {}
+    with pytest.raises(StoreError):
+        await store.set_item_image("Pilas", "../x.png")
+    with pytest.raises(StoreError):
+        await store.set_item_image("  ", "a.png")
+
+
 async def test_set_slot_creates_the_day_then_keeps_the_other_slot(store):
     *_, a, b = await _with_dishes(store)
     first = await store.set_slot(DAY, LUNCH, a.id)

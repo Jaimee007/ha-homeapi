@@ -99,12 +99,16 @@ def suggest_image(name: str, catalog: list[dict[str, str]]) -> str | None:
     return _by_words(name, catalog)
 
 
-def pick_images(names: list[str], own: dict[str, str], catalog: list[dict[str, str]]) -> dict[str, str]:
-    """A picture for each free-text name (a Bring! list item): the one the user gave an ingredient of that name
-    (`own`, keyed by folded name) wins; otherwise the catalog is asked. Names with no picture are left out."""
+def pick_images(
+    names: list[str], own: dict[str, str], catalog: list[dict[str, str]], chosen: dict[str, str] | None = None
+) -> dict[str, str]:
+    """A picture for each free-text name (a Bring! list item). In order: the one chosen by hand for that item
+    (`chosen`), the one the user gave an ingredient of that name (`own`), then the catalog's suggestion.
+    Both dicts are keyed by folded name. Names with no picture are left out."""
+    chosen = chosen or {}
     picked = {}
     for name in names:
-        file = own.get(fold(name)) or suggest_image(name, catalog)
+        file = chosen.get(fold(name)) or own.get(fold(name)) or suggest_image(name, catalog)
         if file:
             picked[name] = file
     return picked

@@ -155,6 +155,7 @@ class HomeApiCard extends HTMLElement {
     this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", qing: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
     this._renaming = null; // ingredient id being renamed
     this._imgFor = null; // ingredient id whose picture is being chosen
+    this._imgItem = null; // name of the Bring! item whose picture is being chosen (same picker)
     this._imgAll = []; // every picture available: [{ imagen, nombre }]; the search text filters it here, no round trip
     this._ings = []; // ingredients of the dish being edited: [{ id | null (new), nombre, spec }]
     this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
@@ -460,6 +461,7 @@ class HomeApiCard extends HTMLElement {
         this._editing = null;
         this._renaming = null;
         this._imgFor = null;
+        this._imgItem = null;
         this._editTodo = null;
         this._error = "";
         this._notice = "";
@@ -570,8 +572,26 @@ class HomeApiCard extends HTMLElement {
       }
       case "img-close":
         this._imgFor = null;
+        this._imgItem = null;
         return this._render();
+      case "img-item-open": {
+        this._imgItem = this._todo.items.find((i) => i.uid === this._editTodo)?.summary ?? null;
+        this._form.qimg = "";
+        this._render();
+        this.shadowRoot.querySelector("[data-grid]")?.scrollIntoView({ block: "center" }); // the picker sits above the tiles
+        return this._loadImages();
+      }
       case "img-set": {
+        if (this._imgItem != null) {
+          const name = this._imgItem;
+          const ok = await this._call("asignar_imagen_articulo", { nombre: name, imagen: el.dataset.file || "" });
+          if (ok) {
+            this._imgItem = null;
+            this._todoImgs.delete(name); // ask again: a removed choice falls back to the automatic picture
+            await this._loadTodoImages();
+          }
+          return this._render();
+        }
         const ok = await this._call("asignar_imagen", { ingrediente_id: this._imgFor, imagen: el.dataset.file || "" });
         if (ok) this._imgFor = null;
         return this._render();
@@ -835,12 +855,19 @@ class HomeApiCard extends HTMLElement {
   }
 
   /** Search the downloaded pictures by name (accents and case ignored) and assign one to the ingredient. */
-  _renderImagePicker(data) {
-    const ing = data.ingredientes.find((i) => i.id === this._imgFor);
+  /** Who the open picker is for: an ingredient or a Bring! item (`imagen` is its current picture). */
+  _imgTarget() {
+    if (this._imgItem != null) return { nombre: this._imgItem, imagen: this._todoImgs.get(this._imgItem) || "", quitar: "Automática" };
+    const ing = this._data?.ingredientes.find((i) => i.id === this._imgFor);
+    return ing ? { nombre: ing.nombre, imagen: ing.imagen, quitar: "Quitar" } : null;
+  }
+
+  _renderImagePicker() {
+    const ing = this._imgTarget();
     if (!ing) return "";
     return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
         <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
-          ${ing.imagen ? `<button class="btn ghost" data-a="img-set" data-file="">Quitar</button>` : ""}
+          ${ing.imagen || this._imgItem != null ? `<button class="btn ghost" data-a="img-set" data-file="">${ing.quitar}</button>` : ""}
           <button class="btn ghost" data-a="img-close">Cerrar</button></div>
         <input type="text" data-f="qimg" placeholder="Escribe para filtrar o desplázate por todas" value="${esc(this._form.qimg || "")}" />
         <div class="meta" data-count>${this._imageCount()}</div>
@@ -867,7 +894,7 @@ class HomeApiCard extends HTMLElement {
 
   /** Typing in the picture search: replace only the grid and the counter, so the text box keeps focus and the keyboard. */
   _updateImageGrid() {
-    const ing = this._data?.ingredientes.find((i) => i.id === this._imgFor);
+    const ing = this._imgTarget();
     const grid = this.shadowRoot.querySelector("[data-grid]");
     if (!ing || !grid) return this._render({ keepFocus: "qimg" });
     grid.innerHTML = this._imageCells(ing);
@@ -896,7 +923,7 @@ class HomeApiCard extends HTMLElement {
       })
       .join("");
     const without = data.ingredientes.filter((i) => !i.imagen).length;
-    return `${this._imgFor != null ? this._renderImagePicker(data) : ""}<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
+    return `${this._imgFor != null ? this._renderImagePicker() : ""}<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
         <span data-live="create" style="display:contents"><button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></span></div>
       <p class="hint">Los ingredientes se reutilizan entre platos. Al crear un plato también se crean solos si escribes uno nuevo.</p>
       <div class="row"><button class="btn ghost" data-a="download-imgs" ${this._busy ? "disabled" : ""}>Descargar imágenes de Bring!</button>
@@ -944,6 +971,7 @@ class HomeApiCard extends HTMLElement {
         if (this._editTodo === it.uid) {
           return `<div class="item tile-edit" style="flex-wrap:wrap"><input type="text" data-f="enombre" value="${esc(this._form.enombre)}" aria-label="Nombre" style="flex:1 1 10rem" />
             <input type="text" data-f="espec" value="${esc(this._form.espec)}" placeholder="Cantidad" aria-label="Cantidad" style="flex:1 1 6rem" />
+            <button class="btn ghost" data-a="img-item-open" aria-label="Elegir imagen">🖼</button>
             <button class="btn" data-a="todo-save" ${this._busy ? "disabled" : ""}>Guardar</button>
             <button class="btn danger" data-a="todo-remove" ${this._busy ? "disabled" : ""}>Quitar</button>
             <button class="btn ghost" data-a="todo-cancel">Cancelar</button></div>`;
@@ -959,7 +987,7 @@ class HomeApiCard extends HTMLElement {
           <button class="ok" data-a="todo-done" data-id="${esc(it.uid)}" aria-label="Marcar ${esc(it.summary)} como comprado" ${this._busy ? "disabled" : ""}>✓</button></div>`;
       })
       .join("");
-    return `${head}<div class="row"><input type="text" data-f="bnombre" placeholder="Añadir a la lista" value="${esc(this._form.bnombre)}" />
+    return `${head}${this._imgItem != null ? this._renderImagePicker() : ""}<div class="row"><input type="text" data-f="bnombre" placeholder="Añadir a la lista" value="${esc(this._form.bnombre)}" />
         <input type="text" data-f="bspec" placeholder="Cantidad (opcional)" value="${esc(this._form.bspec)}" style="flex:0 1 9rem" />
         <button class="btn" data-a="todo-add" ${this._busy ? "disabled" : ""}>Añadir</button></div>
       ${rows ? `<div class="tiles">${rows}</div>` : `<div class="empty">La lista está vacía.</div>`}`;

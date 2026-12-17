@@ -19,7 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .images import valid_filename
+from .images import fold, valid_filename
 from .models import (
     DINNER,
     LUNCH,
@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS ingredient_images (
     ingredient_id INTEGER PRIMARY KEY,
     imagen TEXT NOT NULL,
     FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS item_images (
+    clave TEXT PRIMARY KEY,
+    imagen TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -272,6 +276,28 @@ class _Db:
                     (ingredient_id, imagen),
                 )
             conn.commit()
+
+    def set_item_image(self, name: str, imagen: str | None) -> None:
+        """Give a free-text name (an item of the Bring! list) a picture of its own, or None to go back to the automatic one."""
+        key = fold(name)
+        if not key:
+            raise StoreError("El nombre del artículo está vacío")
+        if imagen is not None and not valid_filename(imagen):
+            raise StoreError(f"Nombre de imagen no válido: {imagen!r}")
+        with self.lock, self._conn() as conn:
+            if imagen is None:
+                conn.execute("DELETE FROM item_images WHERE clave = ?", (key,))
+            else:
+                conn.execute(
+                    "INSERT INTO item_images (clave, imagen) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET imagen = excluded.imagen",
+                    (key, imagen),
+                )
+            conn.commit()
+
+    def item_images(self) -> dict[str, str]:
+        """The pictures chosen by hand for Bring! items, keyed by folded name."""
+        with self.lock, self._conn() as conn:
+            return {r["clave"]: r["imagen"] for r in conn.execute("SELECT clave, imagen FROM item_images")}
 
     def snapshot(self, months: list[tuple[int, int]]) -> Snapshot:
         with self.lock, self._conn() as conn:
@@ -515,7 +541,7 @@ class _Db:
 _METHODS = (
     "snapshot", "meals", "categories", "ingredients", "menu", "is_empty",
     "create_category", "delete_category", "create_ingredient", "rename_ingredient", "delete_ingredient",
-    "create_meal", "update_meal", "delete_meal", "set_ingredient_image", "set_slot", "swap_slots", "import_database",
+    "create_meal", "update_meal", "delete_meal", "set_ingredient_image", "set_item_image", "item_images", "set_slot", "swap_slots", "import_database",
 )
 
 

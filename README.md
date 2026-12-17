@@ -103,6 +103,7 @@ The data is polled every 5 minutes and right after every change made through a s
 | `homeapi.sincronizar_calendario` / `homeapi.estado_calendario` | Google Calendar: queue a month (`mes`, `ano`) / report pending work and failures |
 | `homeapi.descargar_imagenes` | Download Bring!'s ingredient pictures and assign the ones that match by name |
 | `homeapi.buscar_imagenes` / `homeapi.asignar_imagen` | `texto` / `ingrediente_id`, `imagen` (empty removes it) |
+| `homeapi.imagenes_para` / `homeapi.asignar_imagen_articulo` | `nombres` (answers the picture of each Bring! item) / `nombre`, `imagen` (empty goes back to the automatic one) |
 | `homeapi.enviar_a_bring` | `plato_ids`, `entity_id` (the Bring! `todo` list); answers `anadidos` (names) |
 
 Changing one meal of a day never clears the other.

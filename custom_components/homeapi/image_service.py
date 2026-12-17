@@ -104,7 +104,15 @@ async def images_for(hass: HomeAssistant, store: Store, names: list[str]) -> dic
     """A picture for each name (items of the Bring! list): the ingredient's own one first, else the catalog's."""
     catalog = await hass.async_add_executor_job(_full_catalog, hass)
     own = {fold(i.nombre): i.imagen for i in await store.ingredients() if i.imagen}
-    return {"imagenes": pick_images(names, own, catalog)}
+    return {"imagenes": pick_images(names, own, catalog, await store.item_images())}
 
 
-__all__ = ["download_images", "auto_assign", "set_image", "search_images", "images_for"]
+async def set_item_image(store: Store, name: str, image: str | None) -> dict:
+    try:
+        await store.set_item_image(name, image or None)
+    except StoreError as err:
+        raise HomeAssistantError(str(err)) from err
+    return {}
+
+
+__all__ = ["download_images", "auto_assign", "set_image", "search_images", "images_for", "set_item_image"]
