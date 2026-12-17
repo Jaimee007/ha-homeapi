@@ -99,6 +99,17 @@ def suggest_image(name: str, catalog: list[dict[str, str]]) -> str | None:
     return _by_words(name, catalog)
 
 
+def pick_images(names: list[str], own: dict[str, str], catalog: list[dict[str, str]]) -> dict[str, str]:
+    """A picture for each free-text name (a Bring! list item): the one the user gave an ingredient of that name
+    (`own`, keyed by folded name) wins; otherwise the catalog is asked. Names with no picture are left out."""
+    picked = {}
+    for name in names:
+        file = own.get(fold(name)) or suggest_image(name, catalog)
+        if file:
+            picked[name] = file
+    return picked
+
+
 def search_catalog(catalog: list[dict[str, str]], query: str, limit: int = 60) -> list[dict[str, str]]:
     """Every word of the query must appear (accents and case ignored): "queso par" finds "Queso parmesano"."""
     words = fold(query).split()

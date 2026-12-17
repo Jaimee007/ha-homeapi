@@ -25,7 +25,7 @@ from homeassistant.util import dt as dt_util
 from .const import DB_FILE, DOMAIN
 from .calendar_sync import CalendarWorker
 from .coordinator import HomeApiCoordinator
-from .image_service import download_images, search_images, set_image
+from .image_service import download_images, images_for, search_images, set_image
 from .logic.bring import plan_bring
 from .logic.store import Store, StoreError, path_inside
 from .logic.models import slot_from_name
@@ -91,6 +91,7 @@ SERVICES: dict[str, vol.Schema] = {
     ),
     "estado_calendario": vol.Schema({}),
     "descargar_imagenes": vol.Schema({}),
+    "imagenes_para": vol.Schema({vol.Required("nombres"): vol.All(cv.ensure_list, [cv.string])}),
     "buscar_imagenes": vol.Schema({vol.Optional("texto", default=""): cv.string}),
     "asignar_imagen": vol.Schema({vol.Required("ingrediente_id"): vol.Coerce(int), vol.Optional("imagen", default=""): cv.string}),
     "enviar_a_bring": vol.Schema(
@@ -112,6 +113,8 @@ async def _write(hass: HomeAssistant, call: ServiceCall) -> dict:
     coordinator = _coordinator(hass)
     if call.service == "importar_base_de_datos":
         return await _import_database(hass, coordinator, call.data["fichero"], call.data["reemplazar"])
+    if call.service == "imagenes_para":
+        return await images_for(hass, coordinator.store, call.data["nombres"])
     if call.service == "buscar_imagenes":
         return await search_images(hass, call.data["texto"])
     if call.service == "descargar_imagenes":

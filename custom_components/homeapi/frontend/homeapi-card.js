@@ -105,6 +105,19 @@ const STYLE = `
   .item.ing { flex-wrap: wrap; }
   .item.ing .name { flex: 1 1 8rem; }
   .item.ing .acts { display: flex; gap: 6px; margin-left: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px 8px;
+    border-radius: 16px; background: var(--hg-glass); border: 1px solid var(--hg-line); backdrop-filter: blur(6px); cursor: pointer; text-align: center; }
+  .tile .ico { position: relative; width: 52px; height: 52px; }
+  .tile .ico img, .tile .ico .ph { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tile .ico img { object-fit: contain; }
+  .tile .ph { display: grid; place-items: center; border-radius: 50%; background: var(--hg-tint); font-weight: 600; font-size: 1.3rem; }
+  .tile .ph[hidden] { display: none; }
+  .tile .nm { font-size: .82rem; line-height: 1.15; overflow-wrap: anywhere; }
+  .tile .qty { font-size: .72rem; color: var(--secondary-text-color); }
+  .tile .ok { position: absolute; top: 3px; right: 3px; width: 26px; height: 26px; padding: 0; border-radius: 50%; font: inherit; line-height: 1;
+    border: 1.5px solid var(--hg-line); background: var(--hg-tint); color: var(--primary-text-color); cursor: pointer; }
+  .tile-edit { grid-column: 1 / -1; }
   .thumb { width: 36px; height: 36px; flex: 0 0 36px; object-fit: contain; border-radius: 8px; background: var(--hg-tint); }
   .thumb.none { display: inline-block; }
   .thumb[hidden] { display: none; }
@@ -135,7 +148,7 @@ class HomeApiCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     // `error` does not bubble: a picture that is not on disk (not downloaded yet) just disappears.
-    this.shadowRoot.addEventListener("error", (e) => { if (e.target?.tagName === "IMG") e.target.hidden = true; }, true);
+    this.shadowRoot.addEventListener("error", (e) => { if (e.target?.tagName === "IMG") { e.target.hidden = true; const ph = e.target.nextElementSibling; if (ph?.classList.contains("ph")) ph.hidden = false; } }, true);
     this._screen = "menu"; // "menu" | "platos" | "ingredientes" | "categorias" | "bring"
     this._picker = null; // { fecha, momento } while choosing a dish for a slot
     this._editing = null; // null | "new" | meal id
@@ -147,6 +160,7 @@ class HomeApiCard extends HTMLElement {
     this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
     this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
     this._editTodo = null; // uid of the Bring! item being edited
+    this._todoImgs = new Map(); // Bring! item name -> picture file ("" when it has none), asked once per name
     this._notice = "";
     this._busy = false;
     this._error = "";
@@ -339,8 +353,22 @@ class HomeApiCard extends HTMLElement {
     try {
       const r = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
       this._todo = { items: (r.items || []).filter((i) => i.status === "needs_action"), loaded: true, error: "" };
+      await this._loadTodoImages();
     } catch (err) {
       this._todo = { items: [], loaded: true, error: err?.message || "No he podido leer la lista de Bring!." };
+    }
+  }
+
+  /** Ask the integration for the pictures of the item names not seen yet (a failure just leaves them without picture). */
+  async _loadTodoImages() {
+    const names = [...new Set(this._todo.items.map((i) => i.summary))].filter((n) => !this._todoImgs.has(n));
+    if (!names.length) return;
+    try {
+      const res = await this._hass.callService("homeapi", "imagenes_para", { nombres: names }, undefined, true, true);
+      const found = res?.response?.imagenes ?? {};
+      for (const n of names) this._todoImgs.set(n, found[n] || "");
+    } catch (_err) {
+      /* no pictures this time: the tiles show the initial letter */
     }
   }
 
@@ -914,21 +942,27 @@ class HomeApiCard extends HTMLElement {
     const rows = this._todo.items
       .map((it) => {
         if (this._editTodo === it.uid) {
-          return `<div class="item" style="flex-wrap:wrap"><input type="text" data-f="enombre" value="${esc(this._form.enombre)}" aria-label="Nombre" style="flex:1 1 10rem" />
+          return `<div class="item tile-edit" style="flex-wrap:wrap"><input type="text" data-f="enombre" value="${esc(this._form.enombre)}" aria-label="Nombre" style="flex:1 1 10rem" />
             <input type="text" data-f="espec" value="${esc(this._form.espec)}" placeholder="Cantidad" aria-label="Cantidad" style="flex:1 1 6rem" />
             <button class="btn" data-a="todo-save" ${this._busy ? "disabled" : ""}>Guardar</button>
             <button class="btn danger" data-a="todo-remove" ${this._busy ? "disabled" : ""}>Quitar</button>
             <button class="btn ghost" data-a="todo-cancel">Cancelar</button></div>`;
         }
-        return `<div class="item"><span class="name">${esc(it.summary)}${it.description ? `<div class="meta">${esc(it.description)}</div>` : ""}</span>
-          <button class="btn ghost" data-a="todo-edit" data-id="${esc(it.uid)}" ${this._busy ? "disabled" : ""}>Editar</button>
-          <button class="btn" data-a="todo-done" data-id="${esc(it.uid)}" ${this._busy ? "disabled" : ""}>Hecho</button></div>`;
+        // Like the Bring! app: a tile with the picture, the name and the quantity. Tap it to edit; the ✓ marks it as bought.
+        const file = this._todoImgs.get(it.summary);
+        const initial = esc([...it.summary][0]?.toUpperCase() ?? "");
+        const icon = file
+          ? `<img src="${IMAGES_URL}/${esc(file)}" alt="" loading="lazy" /><span class="ph" hidden>${initial}</span>`
+          : `<span class="ph">${initial}</span>`;
+        return `<div class="tile" role="button" tabindex="0" data-a="todo-edit" data-id="${esc(it.uid)}" aria-label="Editar ${esc(it.summary)}">
+          <span class="ico">${icon}</span><span class="nm">${esc(it.summary)}</span>${it.description ? `<span class="qty">${esc(it.description)}</span>` : ""}
+          <button class="ok" data-a="todo-done" data-id="${esc(it.uid)}" aria-label="Marcar ${esc(it.summary)} como comprado" ${this._busy ? "disabled" : ""}>✓</button></div>`;
       })
       .join("");
     return `${head}<div class="row"><input type="text" data-f="bnombre" placeholder="Añadir a la lista" value="${esc(this._form.bnombre)}" />
         <input type="text" data-f="bspec" placeholder="Cantidad (opcional)" value="${esc(this._form.bspec)}" style="flex:0 1 9rem" />
         <button class="btn" data-a="todo-add" ${this._busy ? "disabled" : ""}>Añadir</button></div>
-      <div class="list">${rows || `<div class="empty">La lista está vacía.</div>`}</div>`;
+      ${rows ? `<div class="tiles">${rows}</div>` : `<div class="empty">La lista está vacía.</div>`}`;
   }
 
   /** The ingredients of the dish: the chosen ones with their quantity, and a search to pick another or create one. */

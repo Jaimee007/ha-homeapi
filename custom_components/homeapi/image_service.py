@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import CATALOG_FILE, IMAGES_DIR
-from .logic.images import download_catalog, fold, search_catalog, suggest_image, valid_filename
+from .logic.images import download_catalog, fold, pick_images, search_catalog, suggest_image, valid_filename
 from .logic.store import Store, StoreError
 
 
@@ -100,4 +100,11 @@ async def search_images(hass: HomeAssistant, query: str) -> dict:
     return {"resultados": search_catalog(catalog, query), "total": len(catalog)}
 
 
-__all__ = ["download_images", "auto_assign", "set_image", "search_images", "fold"]
+async def images_for(hass: HomeAssistant, store: Store, names: list[str]) -> dict:
+    """A picture for each name (items of the Bring! list): the ingredient's own one first, else the catalog's."""
+    catalog = await hass.async_add_executor_job(_full_catalog, hass)
+    own = {fold(i.nombre): i.imagen for i in await store.ingredients() if i.imagen}
+    return {"imagenes": pick_images(names, own, catalog)}
+
+
+__all__ = ["download_images", "auto_assign", "set_image", "search_images", "images_for"]

@@ -134,3 +134,8 @@ asignar_imagen:
       selector: {number: {min: 1, mode: box}}
     imagen:
       selector: {text: {}}
+imagenes_para:
+  fields:
+    nombres:
+      required: true
+      selector: {object: {}}

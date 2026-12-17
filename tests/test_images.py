@@ -6,6 +6,7 @@ from logic.images import (
     catalog_from_dictionary,
     download_catalog,
     fold,
+    pick_images,
     search_catalog,
     suggest_image,
     valid_filename,
@@ -56,6 +57,14 @@ def test_a_loose_match_needs_the_head_noun_and_must_be_unambiguous():
     assert suggest_image("Parmesano", catalog) == "parmesan.png"  # contained in "Queso Parmesano"
     assert suggest_image("Caldo de pollo", catalog) == "bruehe.png"  # head noun, not the "Pollo" at the end
     assert suggest_image("Contramuslos de pollo", catalog) is None  # "Pollo" alone would be a guess
+
+
+def test_bring_items_take_the_ingredient_picture_first_then_the_catalog():
+    catalog = catalog_from_dictionary(DICTIONARY, AVAILABLE)
+    own = {fold("Canónigos"): "feldsalat.png"}  # the user chose it by hand
+    picked = pick_images(["Canónigos", "Tomates", "cebolla", "Papel de horno"], own, catalog)
+    assert picked == {"Canónigos": "feldsalat.png", "Tomates": "tomaten.png", "cebolla": "zwiebeln.png"}
+    assert pick_images([], own, catalog) == {}
 
 
 def test_search_needs_every_word_and_ignores_accents():
