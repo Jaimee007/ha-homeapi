@@ -1,8 +1,11 @@
-// homeapi-card: Lovelace card for the weekly meal menu.
+// homeapi-card: Lovelace card for the weekly meal menu and the Bring! shopping lists.
 //
-// Three screens, one visible at a time: the two-week grid (tap a lunch or dinner to pick a dish), the dishes
-// (search, create, edit, delete) and the categories. It reads the attributes of `sensor.homeapi_datos` and
-// changes things only through the homeapi.* services; the integration refreshes the sensor after each one.
+// Three sheets of paper on a tablecloth, one visible at a time: the menu of the week, the shopping list as a till receipt,
+// and the dishes (with their ingredients, categories and pictures). It reads the attributes of `sensor.homeapi_datos` and
+// changes things only through the homeapi.* services and Home Assistant's own todo.* services.
+//
+// Every change shows at once and is sent in the background, one after another: `_over` (menu slots) and `_patch` (shopping
+// items) hold what has been done here and not yet confirmed. When a change fails it is dropped and the error is shown.
 //
 // Install: nothing to copy. The integration serves this folder itself. Add it to a dashboard with
 //   type: custom:homeapi-card
@@ -11,210 +14,394 @@
 // `homeapi-card.js?v=<version>`), so a release never mixes a new card with a cached helper.
 const V = new URL(import.meta.url).search;
 const IMAGES_URL = "/local/homeapi/items";
-const { dayParts, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, plannedMeals, isDrag, ingredientLines, parseIngredientLines, parseStepLines, weekName, weekRange, weekStats, weekSummaryText, weeksOf } =
-  await import(`./homeapi-layout.js${V}`);
+const {
+  AISLES, aisleOf, byAisle, dayName, dayParts, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, isDrag, lastPlanned,
+  parseStepLines, sameName, shoppingNeeds, suggestWeek, weekName, weekRange, weekStats, weeksOf,
+} = await import(`./homeapi-layout.js${V}`);
+const { FONTS, STYLE } = await import(`./homeapi-style.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
-const SLOT_LABEL = { comida: "Comida", cena: "Cena" };
+const CALENDAR = "calendar.homeapi_menu";
+const SLOTS = ["comida", "cena"];
+const LONG_PRESS_MS = 500;
+const AISLE_COLORS = {
+  fruta: "#2f7a46", carne: "#a92f3d", pescado: "#17639c", frio: "#2b74a8", pan: "#7a4a94", despensa: "#a8570f", bebidas: "#8c4a2a", hogar: "#5d5f8a", higiene: "#5d5f8a",
+};
 
-const STYLE = `
-  :host { display: block;
-    /* Same look as the dashboard's own chips and cards (Frosted Glass Dark): translucent surfaces, blur, 18px cards. */
-    --hg-glass: var(--secondary-background-color, rgba(2, 6, 11, .5));
-    --hg-line: var(--divider-color, rgba(90, 111, 128, .28));
-    --hg-tint: color-mix(in srgb, var(--primary-text-color, #fff) 10%, transparent);
-    --hg-ok: #50A14F; --hg-warn: #ffc640; --hg-bad: #e45649; }
-  ha-card { padding: 16px; overflow: hidden; box-sizing: border-box; max-width: 100%; }
-  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
-  .head h2 { margin: 0; font-size: 1.25rem; font-weight: 500; flex: 1 1 8rem; min-width: 0; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 2px; max-width: 100%; flex: 1 1 100%; background: var(--hg-glass); padding: 4px; border-radius: 22px;
-    border: 1px solid var(--hg-line); backdrop-filter: blur(6px); }
-  .tabs button { border: 0; background: transparent; color: var(--primary-text-color); padding: 7px 8px; white-space: nowrap; font-size: .85rem; flex: 1 1 auto;
-    border-radius: 999px; cursor: pointer; font: inherit; }
-  .tabs button[aria-selected="true"] { background: #4f8fc0; color: #fff; font-weight: 700; }
-  .summary { display: inline-block; font-size: 12px; font-weight: 700; color: var(--primary-text-color); padding: 6px 12px;
-    border-radius: 16px; margin-bottom: 12px; background: var(--hg-tint); backdrop-filter: blur(6px);
-    border: 1.5px solid var(--hg-line); }
-  .summary.ok { border-color: var(--hg-ok); }
-  .summary.warn { border-color: var(--hg-warn); }
-  /* The layout follows the width of the card (a container query), not of the screen: in a dashboard view with
-     several columns the card is narrow even on a wide monitor. */
-  .wrap { container-type: inline-size; min-width: 0; }
-  .week-block + .week-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hg-line); }
-  .week-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-  .week-name { font-size: 1rem; font-weight: 600; }
-  .week-range { color: var(--secondary-text-color); font-size: .85rem; }
-  .week-head .summary { margin: 0 0 0 auto; }
-  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
-  .day.past { opacity: .5; }
-  /* Dragging with the mouse, and "move mode" on a touch screen (the slot waiting for a destination is outlined). */
-  .slot.filled { cursor: grab; user-select: none; -webkit-user-select: none; }
-  .slot.moving { border-style: solid; border-color: var(--primary-color); box-shadow: 0 0 0 2px var(--primary-color) inset; }
-  .banner.moving { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .slot { position: relative; }
-  .slot.dragging { opacity: .35; }
-  /* The drag handle: only on touch screens (a mouse drags the whole slot). touch-action: none is what stops the
-     browser from scrolling while a finger holds it. */
-  .grip { display: none; position: absolute; right: 3px; top: 50%; width: 36px; height: 40px; margin-top: -20px;
-    align-items: center; justify-content: center; border-radius: 10px; background: rgba(255, 255, 255, .08);
-    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
-  .grip::before { content: ""; width: 12px; height: 18px; opacity: .75; color: var(--primary-text-color);
-    background-image: radial-gradient(circle, currentColor 1.4px, transparent 1.9px); background-size: 6px 6px; }
-  @media (hover: none), (pointer: coarse) { .grip { display: flex; } .slot.filled { padding-right: 42px; } }
-  .slot.drop-move { border-color: var(--hg-ok); border-style: solid; background: rgba(80, 161, 79, .18); }
-  .slot.drop-swap { border-color: var(--hg-warn); border-style: solid; background: rgba(255, 198, 64, .16); }
-  .drag-ghost { position: fixed; z-index: 9999; pointer-events: none; padding: 8px 12px; border-radius: 12px; max-width: 14rem;
-    font-size: .85rem; font-weight: 600; color: #fff; background: rgba(0, 0, 0, .75); backdrop-filter: blur(8px);
-    border: 1.5px solid var(--primary-color); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); transform: translate(-50%, -120%); }
-  .hint { color: var(--secondary-text-color); font-size: .8rem; margin: -4px 0 10px; }
-  .day { border: 1px solid var(--hg-line); border-radius: 14px; padding: 8px; display: flex;
-    flex-direction: column; gap: 6px; min-width: 0; background: color-mix(in srgb, var(--primary-text-color, #fff) 5%, transparent); backdrop-filter: blur(6px); }
-  .day.today { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color) inset; }
-  .day .when { font-size: .8rem; color: var(--secondary-text-color); display: flex; justify-content: space-between; }
-  .day.today .when { color: var(--primary-color); font-weight: 600; }
-  .slot { border: 1px dashed var(--divider-color); background: transparent; color: var(--secondary-text-color);
-    border-radius: 8px; padding: 8px 6px; min-height: 3rem; text-align: left; cursor: pointer; font: inherit;
-    font-size: .85rem; overflow-wrap: anywhere; }
-  .slot small { display: block; font-size: .7rem; opacity: .8; }
-  .slot.filled { border-style: solid; border-color: var(--hg-line); background: var(--hg-glass);
-    color: var(--primary-text-color); font-weight: 600; }
-  .slot:hover, .slot:focus-visible { border-color: var(--primary-color); outline: none; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-  input[type=text], textarea, select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--divider-color);
-    background: var(--hg-tint); color: var(--primary-text-color); box-sizing: border-box; }
-  input[type=text], textarea { width: 100%; }
-  .row input[type=text] { flex: 1 1 14rem; min-width: 0; width: auto; }
-  .row .btn { flex: 0 0 auto; }
-  textarea { min-height: 5rem; resize: vertical; }
-  label { display: block; font-size: .85rem; color: var(--secondary-text-color); margin: 10px 0 4px; }
-  .btn { -webkit-text-fill-color: currentColor; border: 1.5px solid transparent; border-radius: 10px; padding: 9px 16px; cursor: pointer; font: inherit;
-    font-weight: 700; font-size: .9rem; line-height: 1.2; white-space: nowrap; min-height: 40px;
-    background: #4f8fc0; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .35); }
-  .btn:hover:not([disabled]) { filter: brightness(1.12); }
-  .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  button.btn.ghost, button.btn { font-family: inherit; }
-  .btn.ghost { background: var(--hg-tint); color: var(--primary-text-color) !important; border-color: var(--primary-text-color); text-shadow: none; }
-  .btn.danger { background: #c8485b; color: #fff; }
-  .btn[disabled] { opacity: .5; cursor: default; }
-  .list { display: flex; flex-direction: column; gap: 6px; }
-  .item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 14px;
-    background: var(--hg-glass); border: 1px solid var(--hg-line); backdrop-filter: blur(6px); }
-  .item .name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-  .item .btn { flex: 0 0 auto; }
-  .item .meta { color: var(--secondary-text-color); font-size: .8rem; }
-  .item.ing { flex-wrap: wrap; }
-  .item.ing .name { flex: 1 1 8rem; }
-  .item.ing .acts { display: flex; gap: 6px; margin-left: auto; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
-  .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px 8px;
-    border-radius: 16px; background: var(--hg-glass); border: 1px solid var(--hg-line); backdrop-filter: blur(6px); cursor: pointer; text-align: center; }
-  .tile .ico { position: relative; width: 52px; height: 52px; }
-  .tile .ico img, .tile .ico .ph { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .tile .ico img { object-fit: contain; }
-  .tile .ph { display: grid; place-items: center; border-radius: 50%; background: var(--hg-tint); font-weight: 600; font-size: 1.3rem; }
-  .tile .ph[hidden] { display: none; }
-  .tile .nm { font-size: .82rem; line-height: 1.15; overflow-wrap: anywhere; }
-  .tile .qty { font-size: .72rem; color: var(--secondary-text-color); }
-  .tile .ok { position: absolute; top: 3px; right: 3px; width: 26px; height: 26px; padding: 0; border-radius: 50%; font: inherit; line-height: 1;
-    border: 1.5px solid var(--hg-line); background: var(--hg-tint); color: var(--primary-text-color); cursor: pointer; }
-  .tile-edit { grid-column: 1 / -1; }
-  .thumb { width: 36px; height: 36px; flex: 0 0 36px; object-fit: contain; border-radius: 8px; background: var(--hg-tint); }
-  .thumb.none { display: inline-block; }
-  .thumb[hidden] { display: none; }
-  .imgs { max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin: 8px 0; }
-  .imgs button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font: inherit; font-size: .72rem;
-    border: 1.5px solid var(--hg-line); border-radius: 12px; background: var(--hg-glass); color: var(--primary-text-color); cursor: pointer; }
-  .imgs button[aria-pressed="true"] { border-color: #4f8fc0; }
-  .imgs img { width: 44px; height: 44px; object-fit: contain; }
-  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-  .chip { border: 1.5px solid var(--hg-line); background: var(--hg-tint); color: var(--primary-text-color); backdrop-filter: blur(6px);
-    border-radius: 16px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
-  .chip[aria-pressed="true"] { background: #4f8fc0; color: #fff; border-color: #4f8fc0; }
-  .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; background: var(--secondary-background-color); }
-  .banner.error { background: var(--error-color, #db4437); color: #fff; }
-  .banner.ok { border: 1.5px solid var(--hg-ok); }
-  .empty { color: var(--secondary-text-color); padding: 16px 0; text-align: center; }
-  .panel-title { font-weight: 600; font-size: 1.05rem; margin: 0 0 10px; }
-  @container (max-width: 700px) {
-    .week { grid-template-columns: 1fr; }
-    .day { flex-direction: row; align-items: stretch; gap: 8px; }
-    .day .when { flex-direction: column; min-width: 3.2rem; justify-content: center; }
-    .slot { flex: 1; }
+/** Picture file -> true when it is a white line drawing (all of Bring!'s are). Looked at once per file. */
+const isLineArt = new Map();
+function looksLikeLineArt(img) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 24;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0, 24, 24);
+  const px = g.getImageData(0, 0, 24, 24).data;
+  let seen = 0;
+  let white = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 60) continue;
+    seen++;
+    if (Math.min(px[i], px[i + 1], px[i + 2]) > 170) white++;
   }
-`;
+  // Some drawings carry a grey shadow, hence "most of it". A full white square is not a drawing.
+  return white > seen * 0.6 && seen < 24 * 24 * 0.9;
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const slotKey = (s) => `${s.fecha}|${s.momento}`;
 
 class HomeApiCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    // `error` does not bubble: a picture that is not on disk (not downloaded yet) just disappears.
-    this.shadowRoot.addEventListener("error", (e) => { if (e.target?.tagName === "IMG") { e.target.hidden = true; const ph = e.target.nextElementSibling; if (ph?.classList.contains("ph")) ph.hidden = false; } }, true);
-    this._screen = "menu"; // "menu" | "platos" | "ingredientes" | "categorias" | "bring"
-    this._picker = null; // { fecha, momento } while choosing a dish for a slot
-    this._editing = null; // null | "new" | meal id
-    this._form = { q: "", cat: null, nombre: "", categorias: [], ingredientes: "", pasos: "", categoria: "", qi: "", qing: "", ingrediente: "", renombrar: "", bnombre: "", bspec: "", enombre: "", espec: "" };
-    this._renaming = null; // ingredient id being renamed
-    this._imgFor = null; // ingredient id whose picture is being chosen
-    this._imgItem = null; // name of the Bring! item whose picture is being chosen (same picker)
-    this._imgAll = []; // every picture available: [{ imagen, nombre }]; the search text filters it here, no round trip
+    this._screen = "menu"; // "menu" | "compra" | "platos"
+    this._sub = "platos"; // inside "platos": "platos" | "ingredientes" | "categorias"
+    this._week = 0;
+    this._showPast = false;
+    this._sheet = null; // what the bottom sheet shows: { k: "slot" | "dish" | "form" | "needs" | "item" | "image", ... }
+    this._form = {}; // text typed in any field, by its data-f
+    this._cat = null; // category filter
     this._ings = []; // ingredients of the dish being edited: [{ id | null (new), nombre, spec }]
-    this._bringSel = new Set(); // dish ids ticked to be sent to Bring!
-    this._todo = { items: [], loaded: false, error: "" }; // the Bring! list, read from a todo entity
-    this._editTodo = null; // uid of the Bring! item being edited
-    this._todoImgs = new Map(); // Bring! item name -> picture file ("" when it has none), asked once per name
-    this._notice = "";
-    this._busy = false;
     this._error = "";
     this._stamp = "";
+    this._queue = Promise.resolve(); // changes are sent one at a time, in order
+    this._over = new Map(); // "fecha|momento" -> { meal, done }: a slot changed here, until the sensor says the same
+    this._lists = new Map(); // todo entity -> { items, loaded, error, unsub }
+    this._list = null; // the shopping list on screen
+    this._patch = new Map(); // "entity|uid" -> { ...changed fields, removed?, added?, done }
+    this._cart = new Map(); // "entity|uid" -> the item as it was when ticked off here (stays on the receipt, struck through)
+    this._imgs = new Map(); // product or dish name -> picture file ("" when it has none), asked once per name
+    this._imgAll = []; // every picture available, for the picker
+    this._last = {}; // dish name -> last day it was planned
+    this._moving = null; // "move mode": the slot waiting for a destination
+    this._drag = null;
+    this._noClick = false;
+    this._dirty = false; // a render was skipped during a drag
+
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="cloth"><div class="in"></div></div>
+      <dialog aria-label="Panel"><div class="sheet"></div></dialog><div class="toast" popover="manual" role="status"></div>`;
     const root = this.shadowRoot;
+    this._app = root.querySelector(".in");
+    this._dialog = root.querySelector("dialog");
+    this._sheetEl = root.querySelector(".sheet");
+    this._toastEl = root.querySelector(".toast");
     root.addEventListener("click", (e) => this._onClick(e));
     root.addEventListener("input", (e) => this._onInput(e));
-    root.addEventListener("pointerdown", (e) => this._dragStart(e));
-    this._drag = null; // drag in progress: { src, el, pointerId, x0, y0, x, y, active, ghost, scroller, top, bottom }
-    this._suppressClick = false;
-    this._dirty = false; // a data update arrived during a drag: render once it ends
-    this._scrollRaf = 0;
+    root.addEventListener("submit", (e) => { e.preventDefault(); this._act(e.target.dataset.submit, e.target.dataset); });
+    root.addEventListener("pointerdown", (e) => { this._dragStart(e); this._pressStart(e); });
+    root.addEventListener("contextmenu", (e) => { if (e.target.closest(".line, .grip")) e.preventDefault(); });
+    this._dialog.addEventListener("close", () => { this._sheet = null; this._cat = null; });
+    // `load` and `error` do not bubble: listen in the capture phase.
+    root.addEventListener("load", (e) => this._onPicture(e.target, true), true);
+    root.addEventListener("error", (e) => this._onPicture(e.target, false), true);
     // The dashboard's swipe-between-views plugin (swipe_nav) listens to touchstart/touchmove on an element above
     // the cards, in the capture phase, and ignores a gesture whose touchstart it never saw. A capture listener on
-    // window runs before that one, so a touch that starts on a drag handle can be hidden from it, and only that
-    // touch: swiping anywhere else on the card still changes view. Pointer events are separate events, so the drag
-    // itself is not affected.
-    this._shieldGrip = (e) => {
-      if (e.composedPath().some((n) => n.classList?.contains?.("grip") && n.getRootNode() === this.shadowRoot)) e.stopPropagation();
+    // window runs before that one, so a touch that starts on a drag handle, or on the bottom sheet, can be hidden from it,
+    // and only that touch: swiping anywhere else on the card still changes view. Pointer events are separate events, so the
+    // drag itself is not affected.
+    this._shield = (e) => {
+      if (e.composedPath().some((n) => n === this._dialog || (n.classList?.contains?.("grip") && n.getRootNode() === root))) e.stopPropagation();
     };
-    this._moving = null; // "move mode" (touch): { fecha, momento } of the slot waiting for a destination
   }
 
   connectedCallback() {
-    window.addEventListener("touchstart", this._shieldGrip, { capture: true, passive: true });
+    window.addEventListener("touchstart", this._shield, { capture: true, passive: true });
+    if (!document.getElementById("homeapi-fonts")) {
+      const style = document.createElement("style");
+      style.id = "homeapi-fonts";
+      style.textContent = FONTS(new URL("./fonts", import.meta.url).href);
+      document.head.appendChild(style);
+    }
+    if (this._hass) this._subscribe();
   }
 
   disconnectedCallback() {
-    window.removeEventListener("touchstart", this._shieldGrip, { capture: true });
+    window.removeEventListener("touchstart", this._shield, { capture: true });
     cancelAnimationFrame(this._scrollRaf);
+    for (const l of this._lists.values()) l.unsub?.then((off) => off?.()).catch(() => {});
+    this._lists.clear();
   }
 
-  // Drag and drop ---------------------------------------------------------------------------------------------
-  // A mouse drags a filled slot from anywhere on it (after 8 px of movement, so a click still opens the picker).
+  setConfig(config) {
+    this._config = { title: "Menú de la semana", entity: ENTITY, calendar: CALENDAR, bring_entity: "", ...config };
+    this._render();
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  static getStubConfig() {
+    return { type: "custom:homeapi-card" };
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    this.classList.toggle("claro", hass.themes?.darkMode === false);
+    if (first) this._loadLast();
+    if (this.isConnected) this._subscribe();
+    // Render only when the data changed, not on every state tick of the house.
+    const stamp = hass.states[this._config?.entity ?? ENTITY]?.last_updated ?? "missing";
+    if (stamp === this._stamp) return;
+    this._stamp = stamp;
+    for (const [k, o] of this._over) if (o.done) this._over.delete(k);
+    this._loadImages(this._data?.platos.map((p) => p.nombre) ?? []);
+    this._render();
+  }
+
+  // Data -----------------------------------------------------------------------------------------------------
+
+  get _data() {
+    return this._hass?.states[this._config?.entity ?? ENTITY]?.attributes ?? null;
+  }
+
+  /** The grid with the changes made here that the sensor does not show yet. */
+  get _dias() {
+    return this._data.dias.map((d) => {
+      const out = { ...d };
+      for (const m of SLOTS) if (this._over.has(`${d.fecha}|${m}`)) out[m] = this._over.get(`${d.fecha}|${m}`).meal;
+      return out;
+    });
+  }
+
+  _meal(slot) {
+    return this._dias.find((d) => d.fecha === slot.fecha)?.[slot.momento] ?? null;
+  }
+
+  _dish(id) {
+    return this._data.platos.find((p) => p.id === Number(id));
+  }
+
+  /** The Bring! lists: the configured one first, then the other lists of the same integration. */
+  get _entities() {
+    const main = this._config?.bring_entity;
+    if (!main) return [];
+    const all = Object.values(this._hass.entities ?? {});
+    const platform = all.find((e) => e.entity_id === main)?.platform;
+    const others = platform ? all.filter((e) => e.platform === platform && e.entity_id.startsWith("todo.") && e.entity_id !== main && !e.hidden) : [];
+    return [main, ...others.map((e) => e.entity_id)].filter((e) => this._hass.states[e]);
+  }
+
+  /** "Divertilista de la compra" -> "Divertilista", unless two lists would end up with the same name. */
+  _listName(entity) {
+    const full = (e) => this._hass.states[e]?.attributes.friendly_name ?? e;
+    const short = (e) => full(e).split(" ")[0];
+    return this._entities.filter((e) => short(e) === short(entity)).length > 1 ? full(entity) : short(entity);
+  }
+
+  /** Follow every list: Home Assistant sends the items now and again each time one changes, here or in the Bring! app. */
+  _subscribe() {
+    const entities = this._entities;
+    if (!entities.includes(this._list)) this._list = entities[0] ?? null;
+    for (const entity of entities) {
+      if (this._lists.has(entity)) continue;
+      const list = { items: [], loaded: false, error: "", unsub: null };
+      this._lists.set(entity, list);
+      list.unsub = this._hass.connection.subscribeMessage((msg) => this._onItems(entity, msg.items ?? []), { type: "todo/item/subscribe", entity_id: entity });
+      list.unsub.catch((err) => {
+        list.error = err?.message || "No he podido leer la lista.";
+        this._render();
+      });
+    }
+  }
+
+  _onItems(entity, items) {
+    const list = this._lists.get(entity);
+    if (!list) return;
+    Object.assign(list, { items, loaded: true, error: "" });
+    for (const [k, p] of this._patch) {
+      if (!k.startsWith(`${entity}|`)) continue;
+      // The list can arrive before the answer to "add": the new item is already in it, do not show it twice.
+      const arrived = p.added && items.some((i) => i.status === "needs_action" && sameName(i.summary, p.summary));
+      if (p.done || arrived) this._patch.delete(k);
+    }
+    // Something ticked off here that is on the list again (put back from another phone) is no longer in the trolley.
+    for (const it of items) if (it.status === "needs_action" && !this._patch.has(`${entity}|${it.uid}`)) this._cart.delete(`${entity}|${it.uid}`);
+    this._loadImages(items.map((i) => i.summary));
+    this._render();
+  }
+
+  /** The items of a list as they are after the changes made here. */
+  _items(entity) {
+    const out = [];
+    for (const it of this._lists.get(entity)?.items ?? []) {
+      const p = this._patch.get(`${entity}|${it.uid}`);
+      if (!p?.removed) out.push(p ? { ...it, ...p } : it);
+    }
+    for (const [k, p] of this._patch) if (p.added && k.startsWith(`${entity}|`)) out.push(p);
+    return out;
+  }
+
+  /** What the receipt shows: what is left to buy, plus what has been ticked off here since the last "Terminar compra". */
+  _ticket(entity) {
+    return this._items(entity)
+      .filter((i) => i.status === "needs_action" || this._cart.has(`${entity}|${i.uid}`))
+      .sort((a, b) => a.summary.localeCompare(b.summary, "es"));
+  }
+
+  _needs() {
+    return shoppingNeeds(this._dias, this._data.hoy, this._data.platos, this._entities.flatMap((e) => this._items(e)));
+  }
+
+  /** Ask the integration for the pictures of the names not seen yet (a failure just leaves them without picture). */
+  async _loadImages(names) {
+    const ask = [...new Set(names)].filter((n) => !this._imgs.has(n));
+    if (!ask.length) return;
+    for (const n of ask) this._imgs.set(n, "");
+    try {
+      const res = await this._hass.callService("homeapi", "imagenes_para", { nombres: ask }, undefined, false, true);
+      const found = res?.response?.imagenes ?? {};
+      for (const n of ask) this._imgs.set(n, found[n] || "");
+      this._render();
+    } catch (_err) {
+      for (const n of ask) this._imgs.delete(n); // ask again with the next change
+    }
+  }
+
+  /** When each dish was last planned, from the menu calendar. Only used to sort the suggestions: a failure is ignored. */
+  async _loadLast() {
+    const day = 86400000;
+    const iso = (t) => encodeURIComponent(new Date(t).toISOString());
+    try {
+      const events = await this._hass.callApi("GET", `calendars/${this._config.calendar}?start=${iso(Date.now() - 90 * day)}&end=${iso(Date.now())}`);
+      this._last = lastPlanned(events, this._data?.hoy ?? new Date().toISOString().slice(0, 10));
+    } catch (_err) {
+      this._last = {};
+    }
+  }
+
+  // Changes --------------------------------------------------------------------------------------------------
+
+  /** Send a change after the ones already on their way. Returns its response, or null (and says why) when it fails. */
+  _send(domain, service, data, target) {
+    const run = this._queue.then(async () => {
+      try {
+        const answers = domain === "homeapi"; // hass.callService(domain, service, data, target, notifyOnError, returnResponse)
+        const res = await this._hass.callService(domain, service, data, target, false, answers);
+        return res?.response ?? {};
+      } catch (err) {
+        this._toast(err?.message || "No he podido hacer el cambio. Revisa antes de repetirlo.", null, true);
+        return null;
+      }
+    });
+    this._queue = run;
+    return run;
+  }
+
+  /** Show `meal` in `slot` until `sent` finishes and the sensor says the same. */
+  _overlay(slot, meal, sent) {
+    const mark = { meal, done: false };
+    this._over.set(slotKey(slot), mark);
+    this._settle(this._over, slotKey(slot), mark, sent);
+  }
+
+  /** The same for a change to a shopping item. */
+  _patchItem(entity, uid, change, sent) {
+    const key = `${entity}|${uid}`;
+    const mark = { ...this._patch.get(key), ...change, done: false };
+    this._patch.set(key, mark);
+    this._settle(this._patch, key, mark, sent);
+  }
+
+  async _settle(map, key, mark, sent) {
+    const ok = await sent;
+    if (map.get(key) !== mark) return; // changed again since: the later change is in charge
+    if (ok) {
+      mark.done = true; // dropped when the new data arrives; the timer covers a change that leaves the data as it was
+      setTimeout(() => { if (map.get(key) === mark) { map.delete(key); this._render(); } }, 3000);
+    } else {
+      map.delete(key);
+      if (map === this._patch) this._cart.delete(key);
+      this._render();
+    }
+  }
+
+  /** Put dishes in slots ([{ fecha, momento, meal | null }]) and offer to undo it. */
+  _assign(changes, text) {
+    const before = changes.map((c) => ({ fecha: c.fecha, momento: c.momento, meal: this._meal(c) }));
+    for (const { fecha, momento, meal } of changes) {
+      const sent = meal ? this._send("homeapi", "asignar_plato", { fecha, momento, plato_id: meal.id }) : this._send("homeapi", "quitar_plato", { fecha, momento });
+      this._overlay({ fecha, momento }, meal && { id: meal.id, nombre: meal.nombre }, sent);
+    }
+    this._render();
+    if (text) this._toast(text, () => this._assign(before));
+  }
+
+  _move(src, dst, undo = true) {
+    const plan = dropPlan(this._dias, src, dst);
+    if (!plan) return this._render();
+    const sent = this._send("homeapi", "mover_plato", { fecha: src.fecha, momento: src.momento, fecha_destino: dst.fecha, momento_destino: dst.momento });
+    this._overlay(dst, plan.moving, sent);
+    this._overlay(src, plan.target, sent);
+    this._render();
+    if (undo) this._toast(plan.kind === "swap" ? "Platos intercambiados" : "Plato movido", () => this._move(dst, src, false));
+  }
+
+  _addItems(entity, items, text) {
+    for (const { summary, description } of items) {
+      const uid = `nuevo-${summary}-${Math.random()}`;
+      const data = description ? { item: summary, description } : { item: summary };
+      this._patchItem(entity, uid, { added: true, uid, summary, description, status: "needs_action" }, this._send("todo", "add_item", data, { entity_id: entity }));
+    }
+    this._loadImages(items.map((i) => i.summary));
+    this._render();
+    this._toast(text);
+  }
+
+  _tick(uid) {
+    const entity = this._list;
+    const item = this._items(entity).find((i) => i.uid === uid);
+    if (!item || item.added) return; // still being added: it has no id in Bring! yet
+    const key = `${entity}|${uid}`;
+    const status = item.status === "needs_action" ? "completed" : "needs_action";
+    if (status === "completed") this._cart.set(key, item);
+    else this._cart.delete(key);
+    this._patchItem(entity, uid, { status }, this._send("todo", "update_item", { item: uid, status }, { entity_id: entity }));
+    this._render();
+  }
+
+  /** A call whose result is needed before going on (creating things, saving a form). */
+  async _call(service, data) {
+    this._busy = true;
+    this._renderSheet();
+    const res = await this._send("homeapi", service, data);
+    this._busy = false;
+    return res;
+  }
+
+  _toast(text, undo = null, bad = false) {
+    clearTimeout(this._toastTimer);
+    const el = this._toastEl;
+    this._undo = undo;
+    el.innerHTML = `<span>${esc(text)}</span>${undo ? '<button data-a="undo">Deshacer</button>' : ""}`;
+    el.classList.toggle("bad", bad);
+    if (!el.isConnected) return;
+    if (el.matches(":popover-open")) el.hidePopover(); // shown again so that it stays above a sheet opened later
+    el.showPopover();
+    this._toastTimer = setTimeout(() => this._hideToast(), bad ? 8000 : 5000);
+  }
+
+  _hideToast() {
+    if (this._toastEl.isConnected && this._toastEl.matches(":popover-open")) this._toastEl.hidePopover();
+  }
+
+  // Dragging a dish ------------------------------------------------------------------------------------------
+  // A mouse drags a filled slot from anywhere on it (after 8 px of movement, so a click still opens the sheet).
   // A finger drags from the handle on the right of the slot (.grip): the handle has touch-action: none, so the
-  // browser does not scroll while it is held, and swipe_nav is kept from seeing the touch (see _shieldGrip). The
-  // rest of the slot still scrolls the page and still opens the picker. Near the top or bottom edge the page
-  // scrolls by itself, to reach the other week. "Mover o intercambiar" in the picker is the fallback for both.
+  // browser does not scroll while it is held, and swipe_nav is kept from seeing the touch (see _shield). The
+  // rest of the slot still scrolls the page and still opens the sheet. Near the top or bottom edge the page
+  // scrolls by itself. "Mover" in the sheet is the fallback for both, and the way to reach the other week.
 
   _slotAt(x, y) {
-    const el = this.shadowRoot.elementFromPoint(x, y)?.closest?.('[data-a="slot"]');
+    const el = this.shadowRoot.elementFromPoint(x, y)?.closest?.(".slot");
     return el ? { fecha: el.dataset.fecha, momento: el.dataset.momento, el } : null;
   }
 
-  _clearDropMarks() {
-    this.shadowRoot.querySelectorAll(".drop-move, .drop-swap").forEach((n) => n.classList.remove("drop-move", "drop-swap"));
-  }
-
   _markDropTarget(x, y) {
-    const d = this._drag;
-    this._clearDropMarks();
-    const over = this._slotAt(x, y);
-    const plan = over && dropPlan(this._data.dias, d.src, over);
+    this._app.querySelectorAll(".drop-move, .drop-swap").forEach((n) => n.classList.remove("drop-move", "drop-swap"));
+    const over = x == null ? null : this._slotAt(x, y);
+    const plan = over && dropPlan(this._dias, this._drag.src, over);
     if (plan) over.el.classList.add(plan.kind === "swap" ? "drop-swap" : "drop-move");
   }
 
@@ -232,19 +419,17 @@ class HomeApiCard extends HTMLElement {
   }
 
   _dragStart(e) {
-    if (this._busy || this._picker || this._moving) return;
-    const mouse = e.pointerType === "mouse";
-    const onGrip = !!e.target.closest?.(".grip");
-    if (!onGrip && !(mouse && e.button === 0)) return;
-    const el = e.target.closest?.('[data-a="slot"].filled');
+    if (this._moving || this._drag) return;
+    if (!e.target.closest?.(".grip") && !(e.pointerType === "mouse" && e.button === 0)) return;
+    const el = e.target.closest?.(".slot.filled");
     if (!el) return;
     const scroller = this._findScroller();
     const box = scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect();
-    const d = { src: { fecha: el.dataset.fecha, momento: el.dataset.momento }, el, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY,
+    this._drag = { src: { fecha: el.dataset.fecha, momento: el.dataset.momento }, el, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY,
       x: e.clientX, y: e.clientY, active: false, ghost: null, scroller, top: Math.max(0, box.top), bottom: Math.min(innerHeight, box.bottom) };
-    this._drag = d;
     const move = (ev) => this._dragMove(ev);
     const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
@@ -265,8 +450,8 @@ class HomeApiCard extends HTMLElement {
       d.active = true;
       d.el.classList.add("dragging");
       d.ghost = document.createElement("div");
-      d.ghost.className = "drag-ghost";
-      d.ghost.textContent = this._data.dias.find((x) => x.fecha === d.src.fecha)?.[d.src.momento]?.nombre ?? "";
+      d.ghost.className = "ghost";
+      d.ghost.textContent = this._meal(d.src)?.nombre ?? "";
       this.shadowRoot.appendChild(d.ghost);
       this._scrollRaf = requestAnimationFrame(() => this._autoScroll());
     }
@@ -286,750 +471,672 @@ class HomeApiCard extends HTMLElement {
     this._scrollRaf = requestAnimationFrame(() => this._autoScroll());
   }
 
-  async _dragEnd(ev) {
+  _dragEnd(ev) {
     const d = this._drag;
-    this._drag = null;
-    if (!d || !d.active) return; // a plain click or tap: the click handler opens the picker
+    if (!d.active) {
+      this._drag = null; // a plain click or tap: the click handler opens the sheet
+      return;
+    }
     cancelAnimationFrame(this._scrollRaf);
-    this._suppressClick = true; // the click that follows a drag must not open the picker
-    setTimeout(() => (this._suppressClick = false), 0);
-    d.ghost?.remove();
+    this._swallowClick();
+    d.ghost.remove();
     d.el.classList.remove("dragging");
-    this._clearDropMarks();
-    if (this._dirty) { this._dirty = false; this._render(); } // an update that arrived during the drag
+    this._markDropTarget(null);
     const dst = ev.type === "pointercancel" ? null : this._slotAt(ev.clientX, ev.clientY);
-    if (dst && dropPlan(this._data.dias, d.src, dst)) await this._moveSlots(d.src, dst);
+    this._drag = null;
+    if (dst && dropPlan(this._dias, d.src, dst)) this._move(d.src, dst);
+    else if (this._dirty) this._render(); // an update that arrived during the drag
   }
 
-  _moveSlots(src, dst) {
-    return this._call("mover_plato", { fecha: src.fecha, momento: src.momento, fecha_destino: dst.fecha, momento_destino: dst.momento });
+  /** The click that follows a drag or a long press must not count as a tap. */
+  _swallowClick() {
+    this._noClick = true;
+    setTimeout(() => (this._noClick = false), 60);
   }
 
-  async _finishMove(dst) {
-    const src = this._moving;
-    this._moving = null;
-    if (dropPlan(this._data.dias, src, dst)) await this._moveSlots(src, dst);
-    else this._render();
-  }
-
-  setConfig(config) {
-    this._config = { title: "Menú semanal", entity: ENTITY, bring_entity: "", ...config };
-    this._stamp = "";
-    this._render();
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    const state = hass.states[this._config?.entity ?? ENTITY];
-    // Re-render only when the data changed: a render on every state tick would steal focus from the inputs.
-    const todo = this._config?.bring_entity ? hass.states[this._config.bring_entity] : null;
-    const stamp = `${state ? state.last_updated : "missing"}|${todo ? todo.last_updated : ""}`;
-    // Data arrived while somebody is typing: wait (the stamp is kept, so the next tick after they leave the box renders).
-    const typing = this.shadowRoot.activeElement?.matches?.("[data-f], [data-spec]");
-    if (stamp !== this._stamp && !typing) {
-      this._stamp = stamp;
-      this._render();
-      if (this._screen === "bring" && todo) this._loadTodo();
-    }
-  }
-
-  getCardSize() {
-    return 8;
-  }
-
-  static getStubConfig() {
-    return { type: "custom:homeapi-card" };
-  }
-
-  get _data() {
-    return this._hass?.states[this._config?.entity ?? ENTITY]?.attributes ?? null;
-  }
-
-  // Services -------------------------------------------------------------------------------------------------
-
-  /** The Bring! list from the todo entity (the official Bring! integration). Not rendered: callers decide when. */
-  async _fetchTodo() {
-    const entity = this._config?.bring_entity;
-    if (!entity || !this._hass) return;
-    try {
-      const r = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
-      this._todo = { items: (r.items || []).filter((i) => i.status === "needs_action"), loaded: true, error: "" };
-      await this._loadTodoImages();
-    } catch (err) {
-      this._todo = { items: [], loaded: true, error: err?.message || "No he podido leer la lista de Bring!." };
-    }
-  }
-
-  /** Ask the integration for the pictures of the item names not seen yet (a failure just leaves them without picture). */
-  async _loadTodoImages() {
-    const names = [...new Set(this._todo.items.map((i) => i.summary))].filter((n) => !this._todoImgs.has(n));
-    if (!names.length) return;
-    try {
-      const res = await this._hass.callService("homeapi", "imagenes_para", { nombres: names }, undefined, true, true);
-      const found = res?.response?.imagenes ?? {};
-      for (const n of names) this._todoImgs.set(n, found[n] || "");
-    } catch (_err) {
-      /* no pictures this time: the tiles show the initial letter */
-    }
-  }
-
-  async _loadTodo() {
-    await this._fetchTodo();
-    // Do not rebuild the card under a field somebody is typing in: the list is already stored for the next render.
-    if (!this.shadowRoot.activeElement?.matches?.("[data-f]")) this._render();
-  }
-
-  async _todoCall(service, data) {
-    this._busy = true;
-    this._error = "";
-    this._render();
-    try {
-      await this._hass.callService("todo", service, data, { entity_id: this._config.bring_entity });
-      await this._fetchTodo();
-      return true;
-    } catch (err) {
-      this._error = err?.message || "No he podido cambiar la lista de Bring!.";
-      return false;
-    } finally {
-      this._busy = false;
-      this._render();
-    }
-  }
-
-  // hass.callService(domain, service, data, target, notifyOnError, returnResponse): the response is the 6th argument.
-  /** Every picture available, asked once when the picker opens; typing then filters them locally. */
-  async _loadImages() {
-    try {
-      const res = await this._hass.callService("homeapi", "buscar_imagenes", { texto: "" }, undefined, true, true);
-      this._imgAll = res?.response?.resultados ?? [];
-    } catch (err) {
-      this._imgAll = [];
-      this._error = err?.message || "No he podido cargar las imágenes.";
-    }
-    this._render();
-  }
-
-  /** A small picture of an ingredient, or nothing when it has none (or the file is missing: see the error listener). */
-  _thumb(file) {
-    return file ? `<img class="thumb" src="${IMAGES_URL}/${esc(file)}" alt="" loading="lazy" />` : "";
-  }
-
-  async _call(service, data) {
-    this._busy = true;
-    this._error = "";
-    this._notice = "";
-    this._render();
-    try {
-      const res = await this._hass.callService("homeapi", service, data, undefined, true, true);
-      return res?.response ?? {};
-    } catch (err) {
-      this._error = err?.message || "No he podido hacer el cambio. Revisa antes de repetirlo.";
-      return null;
-    } finally {
-      this._busy = false;
-      this._render();
-    }
+  /** Holding a line of the receipt opens it for editing. */
+  _pressStart(e) {
+    const el = e.target.closest?.(".line");
+    if (!el || e.button) return;
+    let fired = false;
+    const timer = setTimeout(() => {
+      fired = true;
+      this._openItem(el.dataset.uid);
+    }, LONG_PRESS_MS);
+    const move = (ev) => { if (isDrag(ev.clientX - e.clientX, ev.clientY - e.clientY, 10)) end(); };
+    const end = () => {
+      clearTimeout(timer);
+      if (fired) this._swallowClick();
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   }
 
   // Events ---------------------------------------------------------------------------------------------------
 
+  _onPicture(img, ok) {
+    if (img?.tagName !== "IMG") return;
+    if (!ok) { // not on disk: show the initial instead
+      const span = document.createElement("span");
+      span.textContent = img.dataset.i;
+      return img.replaceWith(span);
+    }
+    const file = img.dataset.file;
+    if (!isLineArt.has(file)) isLineArt.set(file, looksLikeLineArt(img));
+    img.classList.add("seen");
+    img.classList.toggle("ink", isLineArt.get(file));
+  }
+
   _onInput(e) {
-    if (e.target.dataset?.spec !== undefined) {
-      // The quantity of a selected ingredient: stored as typed, no re-render (it would take the focus away).
-      const row = this._ings[Number(e.target.dataset.spec)];
+    const { f, spec } = e.target.dataset;
+    if (spec !== undefined) {
+      const row = this._ings[Number(spec)];
       if (row) row.spec = e.target.value;
       return;
     }
-    const f = e.target.dataset?.f;
     if (!f) return;
     this._form[f] = e.target.value;
-    // Only the search narrows a list while typing; the other fields must not re-render under the cursor.
-    if (f === "q" || f === "qi" || f === "qing") return this._liveUpdate(f);
-    if (f === "qimg") return this._updateImageGrid(); // not a full render: rebuilding the text box closes the phone keyboard
+    // A search narrows a list: swap only the regions marked data-live, never the text box (rebuilding it loses its focus,
+    // which closes the keyboard on a phone).
+    if (e.target.dataset.search === undefined) return;
+    const host = this._sheet ? this._sheetEl : this._app;
+    const fresh = document.createElement("template");
+    fresh.innerHTML = this._sheet ? this._composeSheet() : this._compose();
+    for (const old of host.querySelectorAll("[data-live]")) {
+      const next = fresh.content.querySelector(`[data-live="${old.dataset.live}"]`);
+      if (next) old.innerHTML = next.innerHTML;
+    }
   }
 
-  async _onClick(e) {
-    if (this._suppressClick) return;
+  _onClick(e) {
+    if (this._noClick) return;
+    if (e.target === this._dialog) return this._dialog.close(); // the backdrop
     const el = e.target.closest("[data-a]");
-    if (!el || this._busy) return;
-    const { a, fecha, momento, id, cat } = el.dataset;
+    if (el && !el.disabled) this._act(el.dataset.a, el.dataset);
+  }
+
+  _open(sheet) {
+    this._sheet = sheet;
+    this._renderSheet();
+    if (!this._dialog.open) this._dialog.showModal();
+    this._dialog.scrollTop = 0;
+  }
+
+  _openItem(uid) {
+    const item = this._ticket(this._list).find((i) => i.uid === uid);
+    if (!item || item.added) return;
+    this._form.enombre = item.summary;
+    this._form.espec = item.description || "";
+    this._open({ k: "item", uid });
+  }
+
+  async _act(a, d) {
+    if (this._busy) return;
+    const close = () => this._dialog.close();
+    const text = (f) => (this._form[f] || "").trim();
     switch (a) {
+      case "undo": {
+        const undo = this._undo;
+        this._hideToast();
+        return undo?.();
+      }
       case "tab":
-        this._screen = el.dataset.screen;
+        this._screen = d.v;
+        this._sub = "platos";
+        this._cat = null;
+        this._form.q = this._form.qi = "";
         this._moving = null;
-        this._picker = null;
-        this._editing = null;
-        this._renaming = null;
-        this._imgFor = null;
-        this._imgItem = null;
-        this._editTodo = null;
-        this._error = "";
-        this._notice = "";
-        this._render();
-        if (this._screen === "bring") this._loadTodo();
-        return;
+        return this._render();
+      case "sub":
+        this._sub = d.v;
+        this._form.q = this._form.qi = "";
+        this._cat = null;
+        return this._render();
+      case "week":
+        this._week = 1 - this._week;
+        return this._render();
+      case "past":
+        this._showPast = !this._showPast;
+        return this._render();
+      case "close":
+        return close();
+      case "back":
+        return this._open(this._sheet.back);
+
+      // The menu
       case "slot":
-        if (this._moving) return this._finishMove({ fecha, momento });
-        this._picker = { fecha, momento };
+        if (this._moving) {
+          const src = this._moving;
+          this._moving = null;
+          return this._move(src, d);
+        }
         this._form.q = "";
-        this._form.cat = null;
-        return this._render();
-      case "start-move":
-        this._moving = { fecha: this._picker.fecha, momento: this._picker.momento };
-        this._picker = null;
-        return this._render();
+        this._cat = null;
+        return this._open({ k: "slot", fecha: d.fecha, momento: d.momento });
       case "cancel-move":
         this._moving = null;
         return this._render();
-      case "close":
-        this._picker = null;
-        this._editing = null;
+      case "start-move":
+        this._moving = { fecha: this._sheet.fecha, momento: this._sheet.momento };
+        close();
         return this._render();
       case "pick": {
-        const ok = await this._call("asignar_plato", { fecha: this._picker.fecha, momento: this._picker.momento, plato_id: Number(id) });
-        if (ok) this._picker = null;
-        return this._render();
+        const { fecha, momento } = this._sheet;
+        const meal = this._dish(d.id);
+        close();
+        return this._assign([{ fecha, momento, meal }], `${meal.nombre}, en la carta`);
       }
       case "clear": {
-        const ok = await this._call("quitar_plato", { fecha: this._picker.fecha, momento: this._picker.momento });
-        if (ok) this._picker = null;
+        const { fecha, momento } = this._sheet;
+        close();
+        return this._assign([{ fecha, momento, meal: null }], "Plato quitado");
+      }
+      case "suggest": {
+        const ideas = suggestWeek(weeksOf(this._dias)[this._week], this._dias, this._data.platos, this._last, this._data.hoy);
+        if (!ideas.length) return this._toast("No quedan platos sin usar.");
+        return this._assign(ideas.map((i) => ({ fecha: i.fecha, momento: i.momento, meal: i.plato })), plural(ideas.length, "hueco relleno", "huecos rellenos"));
+      }
+      case "cat":
+        this._cat = this._cat === Number(d.id) ? null : Number(d.id);
+        return this._sheet ? this._renderSheet() : this._render();
+
+      // From the menu to the shopping
+      case "needs": {
+        const needs = this._needs();
+        return this._open({ k: "needs", needs, on: new Set(needs.filter((n) => n.estado === "falta").map((n) => n.nombre)) });
+      }
+      case "need":
+        this._sheet.on.has(d.n) ? this._sheet.on.delete(d.n) : this._sheet.on.add(d.n);
+        return this._renderSheet();
+      case "needs-send": {
+        const { needs, on } = this._sheet;
+        const items = needs.filter((n) => n.estado !== "lista" && on.has(n.nombre)).map((n) => ({ summary: n.nombre, description: n.spec }));
+        close();
+        if (items.length) this._addItems(this._entities[0], items, `${plural(items.length, "ingrediente", "ingredientes")} a ${this._listName(this._entities[0])}`);
+        return;
+      }
+
+      // The receipt
+      case "list":
+        this._list = d.id;
+        return this._render();
+      case "tick":
+        return this._tick(d.uid);
+      case "todo-add": {
+        const summary = text("nuevo");
+        if (!summary) return;
+        this._form.nuevo = "";
+        const known = this._ticket(this._list).find((i) => i.status === "needs_action" && sameName(i.summary, summary));
+        if (known) this._toast(`${known.summary} ya está en la lista.`);
+        else this._addItems(this._list, [{ summary, description: "" }], `${summary}, en la lista`);
+        this._render();
+        return this._app.querySelector('[data-f="nuevo"]')?.focus({ preventScroll: true });
+      }
+      case "todo-end": {
+        const n = this._ticket(this._list).filter((i) => i.status !== "needs_action").length;
+        for (const k of [...this._cart.keys()]) if (k.startsWith(`${this._list}|`)) this._cart.delete(k);
+        this._render();
+        return this._toast(`Compra terminada, ${plural(n, "artículo", "artículos")} en el carro`);
+      }
+      case "todo-save": {
+        const summary = text("enombre");
+        const description = text("espec");
+        const entity = this._list;
+        const { uid } = this._sheet;
+        const item = this._items(entity).find((i) => i.uid === uid);
+        if (!summary) return;
+        close();
+        if (!item) return;
+        const data = { item: uid, description };
+        if (summary !== item.summary) data.rename = summary;
+        this._loadImages([summary]);
+        this._patchItem(entity, uid, { summary, description }, this._send("todo", "update_item", data, { entity_id: entity }));
         return this._render();
       }
-      case "cat-filter":
-        this._form.cat = this._form.cat === Number(cat) ? null : Number(cat);
-        return this._render();
+      case "todo-remove": {
+        const entity = this._list;
+        const { uid } = this._sheet;
+        const item = this._items(entity).find((i) => i.uid === uid);
+        close();
+        if (!item) return;
+        this._patchItem(entity, uid, { removed: true }, this._send("todo", "remove_item", { item: [uid] }, { entity_id: entity }));
+        this._cart.delete(`${entity}|${uid}`);
+        this._render();
+        return this._toast(`${item.summary}, fuera de la lista`, () => this._addItems(entity, [item], `${item.summary}, en la lista`));
+      }
+
+      // Dishes
+      case "dish":
+        return this._open({ k: "dish", id: Number(d.id), back: this._sheet });
       case "new-meal":
-        this._editing = "new";
-        this._form = { ...this._form, nombre: "", categorias: [], ingredientes: "", pasos: "", qing: "" };
+        Object.assign(this._form, { nombre: "", pasos: "", qing: "", cats: new Set() });
         this._ings = [];
-        return this._render();
+        return this._open({ k: "form", id: null });
       case "edit-meal": {
-        const m = this._data.platos.find((p) => p.id === Number(id));
-        this._editing = m.id;
-        this._form = { ...this._form, nombre: m.nombre, categorias: [...m.categorias], ingredientes: "", pasos: m.pasos.join("\n"), qing: "" };
+        const m = this._dish(d.id);
+        Object.assign(this._form, { nombre: m.nombre, pasos: m.pasos.join("\n"), qing: "", cats: new Set(m.categorias) });
         this._ings = m.ingredientes.map((i) => ({ id: i.id, nombre: i.nombre, spec: i.spec || "" }));
-        return this._render();
+        return this._open({ k: "form", id: m.id });
       }
       case "toggle-cat": {
-        const c = Number(cat);
-        const set = new Set(this._form.categorias);
-        set.has(c) ? set.delete(c) : set.add(c);
-        this._form.categorias = [...set];
-        return this._render();
+        const c = Number(d.id);
+        this._form.cats.has(c) ? this._form.cats.delete(c) : this._form.cats.add(c);
+        return this._renderSheet();
       }
+      case "ing-pick":
+      case "ing-new": {
+        const nombre = a === "ing-new" ? text("qing") : "";
+        const known = this._data.ingredientes.find((i) => (a === "ing-pick" ? i.id === Number(d.id) : sameName(i.nombre, nombre)));
+        const row = known ? { id: known.id, nombre: known.nombre, spec: "" } : { id: null, nombre, spec: "" };
+        if (row.nombre && !this._ings.some((x) => sameName(x.nombre, row.nombre))) this._ings.push(row);
+        this._form.qing = "";
+        this._renderSheet();
+        return this._sheetEl.querySelector('[data-f="qing"]')?.focus();
+      }
+      case "ing-del":
+        this._ings.splice(Number(d.i), 1);
+        return this._renderSheet();
       case "save-meal":
         return this._saveMeal();
       case "delete-meal": {
-        const m = this._data.platos.find((p) => p.id === Number(id));
+        const m = this._dish(d.id);
         if (!confirm(`¿Borrar «${m.nombre}»? También desaparecerá de los días en que esté asignado.`)) return;
-        if (await this._call("borrar_plato", { plato_id: m.id })) this._editing = null;
-        return this._render();
+        if (await this._call("borrar_plato", { plato_id: m.id })) close();
+        else this._renderSheet();
+        return;
       }
+
+      // Categories and ingredients
       case "add-cat": {
-        const nombre = this._form.categoria.trim();
-        if (!nombre) return;
-        if (await this._call("crear_categoria", { nombre })) this._form.categoria = "";
+        const nombre = text("categoria");
+        if (nombre && (await this._call("crear_categoria", { nombre }))) this._form.categoria = "";
         return this._render();
       }
-      case "ing-pick": {
-        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
-        if (ing && !this._ings.some((x) => x.id === ing.id)) this._ings.push({ id: ing.id, nombre: ing.nombre, spec: "" });
-        this._form.qing = "";
-        return this._render({ keepFocus: "qing" });
-      }
-      case "ing-new": {
-        const nombre = this._form.qing.trim();
-        if (!nombre) return;
-        const known = this._data.ingredientes.find((i) => i.nombre.toLowerCase() === nombre.toLowerCase());
-        const row = known ? { id: known.id, nombre: known.nombre, spec: "" } : { id: null, nombre, spec: "" };
-        if (!this._ings.some((x) => x.nombre.toLowerCase() === row.nombre.toLowerCase())) this._ings.push(row);
-        this._form.qing = "";
-        return this._render({ keepFocus: "qing" });
-      }
-      case "ing-del":
-        this._ings.splice(Number(el.dataset.idx), 1);
+      case "delete-cat": {
+        const c = this._data.categorias.find((x) => x.id === Number(d.id));
+        if (confirm(`¿Borrar la categoría «${c.nombre}»?`)) await this._call("borrar_categoria", { categoria_id: c.id });
         return this._render();
+      }
       case "add-ing": {
-        const nombre = this._form.qi.trim();
-        if (!nombre) return;
-        if (this._data.ingredientes.some((i) => i.nombre.toLowerCase() === nombre.toLowerCase())) {
-          this._error = `«${nombre}» ya existe.`;
-          return this._render();
-        }
+        const nombre = text("qi");
+        if (!nombre || this._data.ingredientes.some((i) => sameName(i.nombre, nombre))) return;
         if (await this._call("crear_ingrediente", { nombre })) this._form.qi = "";
         return this._render();
       }
-      case "download-imgs": {
-        const res = await this._call("descargar_imagenes", {});
-        if (res) this._notice = `Imágenes descargadas: ${res.descargadas}. Asignadas solas a ${res.asignadas} ingredientes.`;
-        return this._render();
-      }
-      case "img-open": {
-        this._imgFor = Number(id);
-        this._form.qimg = "";
-        this._render();
-        return this._loadImages();
-      }
-      case "img-close":
-        this._imgFor = null;
-        this._imgItem = null;
-        return this._render();
-      case "img-item-open": {
-        this._imgItem = this._todo.items.find((i) => i.uid === this._editTodo)?.summary ?? null;
-        this._form.qimg = "";
-        this._render();
-        this.shadowRoot.querySelector("[data-grid]")?.scrollIntoView({ block: "center" }); // the picker sits above the tiles
-        return this._loadImages();
-      }
-      case "img-set": {
-        if (this._imgItem != null) {
-          const name = this._imgItem;
-          const ok = await this._call("asignar_imagen_articulo", { nombre: name, imagen: el.dataset.file || "" });
-          if (ok) {
-            this._imgItem = null;
-            this._todoImgs.delete(name); // ask again: a removed choice falls back to the automatic picture
-            await this._loadTodoImages();
-          }
-          return this._render();
-        }
-        const ok = await this._call("asignar_imagen", { ingrediente_id: this._imgFor, imagen: el.dataset.file || "" });
-        if (ok) this._imgFor = null;
-        return this._render();
-      }
-      case "rename-ing": {
-        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
-        this._renaming = ing.id;
+      case "ing": {
+        const ing = this._data.ingredientes.find((i) => i.id === Number(d.id));
         this._form.renombrar = ing.nombre;
-        return this._render();
+        return this._open({ k: "ing", id: ing.id });
       }
       case "save-ing": {
-        const nombre = this._form.renombrar.trim();
-        if (!nombre) return;
-        if (await this._call("editar_ingrediente", { ingrediente_id: this._renaming, nombre })) this._renaming = null;
-        return this._render();
+        const nombre = text("renombrar");
+        if (nombre && (await this._call("editar_ingrediente", { ingrediente_id: this._sheet.id, nombre }))) close();
+        else this._renderSheet();
+        return;
       }
-      case "cancel-ing":
-        this._renaming = null;
-        return this._render();
       case "delete-ing": {
-        const ing = this._data.ingredientes.find((i) => i.id === Number(id));
+        const ing = this._data.ingredientes.find((i) => i.id === this._sheet.id);
         const uses = ingredientUsage(this._data.platos).get(ing.id) || 0;
-        const warning = uses ? ` Se quitará de ${uses} ${uses === 1 ? "plato" : "platos"}.` : "";
+        const warning = uses ? ` Se quitará de ${plural(uses, "plato", "platos")}.` : "";
         if (!confirm(`¿Borrar el ingrediente «${ing.nombre}»?${warning}`)) return;
-        if (await this._call("borrar_ingrediente", { ingrediente_id: ing.id })) this._renaming = null;
-        return this._render();
+        if (await this._call("borrar_ingrediente", { ingrediente_id: ing.id })) close();
+        else this._renderSheet();
+        return;
       }
-      case "bring-toggle": {
-        const meal = Number(id);
-        this._bringSel.has(meal) ? this._bringSel.delete(meal) : this._bringSel.add(meal);
-        return this._render();
-      }
-      case "bring-all": {
-        const all = plannedMeals(this._data.dias, this._data.hoy).map((m) => m.id);
-        this._bringSel = this._bringSel.size === all.length ? new Set() : new Set(all);
-        return this._render();
-      }
-      case "bring-send": {
-        if (!this._bringSel.size) return;
-        const res = await this._call("enviar_a_bring", { plato_ids: [...this._bringSel], entity_id: this._config.bring_entity });
+      case "download-imgs": {
+        this._toast("Descargando imágenes…");
+        const res = await this._call("descargar_imagenes", {});
         if (!res) return;
-        const n = res.anadidos.length;
-        this._bringSel = new Set();
-        this._notice = `${n} ${n === 1 ? "ingrediente enviado" : "ingredientes enviados"} a Bring!.`;
-        await this._loadTodo();
-        return this._render();
+        this._imgs.clear();
+        this._loadImages([...this._data.platos.map((p) => p.nombre), ...this._entities.flatMap((e) => this._items(e).map((i) => i.summary))]);
+        return this._toast(`Imágenes descargadas: ${res.descargadas}. Asignadas solas a ${plural(res.asignadas, "ingrediente", "ingredientes")}.`);
       }
-      case "todo-add": {
-        const item = this._form.bnombre.trim();
-        if (!item) return;
-        const data = { item };
-        if (this._form.bspec.trim()) data.description = this._form.bspec.trim();
-        if (await this._todoCall("add_item", data)) this._form.bnombre = this._form.bspec = "";
+
+      // Pictures, of an ingredient (id) or of a shopping item (nombre)
+      case "image":
+        this._form.qimg = "";
+        this._open({ k: "image", id: d.id ? Number(d.id) : null, nombre: d.nombre ?? null, back: this._sheet });
+        if (!this._imgAll.length) {
+          const res = await this._send("homeapi", "buscar_imagenes", { texto: "" });
+          this._imgAll = res?.resultados ?? [];
+          if (this._sheet?.k === "image") this._renderSheet();
+        }
         return;
-      }
-      case "todo-done":
-        return void (await this._todoCall("update_item", { item: id, status: "completed" }));
-      case "todo-edit": {
-        const it = this._todo.items.find((i) => i.uid === id);
-        this._editTodo = id;
-        this._form.enombre = it?.summary || "";
-        this._form.espec = it?.description || "";
-        return this._render();
-      }
-      case "todo-save": {
-        const nombre = this._form.enombre.trim();
-        if (!nombre) return;
-        if (await this._todoCall("update_item", { item: this._editTodo, rename: nombre, description: this._form.espec.trim() })) this._editTodo = null;
-        return;
-      }
-      case "todo-remove":
-        if (await this._todoCall("remove_item", { item: [this._editTodo] })) this._editTodo = null;
-        return;
-      case "todo-cancel":
-        this._editTodo = null;
-        return this._render();
-      case "delete-cat": {
-        const c = this._data.categorias.find((x) => x.id === Number(id));
-        if (confirm(`¿Borrar la categoría «${c.nombre}»?`)) await this._call("borrar_categoria", { categoria_id: c.id });
-        return;
+      case "image-set": {
+        const { id, nombre, back } = this._sheet;
+        const ok = nombre != null
+          ? await this._call("asignar_imagen_articulo", { nombre, imagen: d.file || "" })
+          : await this._call("asignar_imagen", { ingrediente_id: id, imagen: d.file || "" });
+        if (ok && nombre != null) {
+          this._imgs.delete(nombre); // ask again: a removed choice falls back to the automatic picture
+          await this._loadImages([nombre]);
+        }
+        return ok ? this._open(back) : this._renderSheet();
       }
     }
   }
 
   async _saveMeal() {
-    const nombre = this._form.nombre.trim();
-    if (!nombre) {
-      this._error = "El plato necesita un nombre.";
-      return this._render();
-    }
-    const names = new Map(this._data.ingredientes.map((i) => [i.nombre.toLowerCase(), i.id]));
+    const nombre = (this._form.nombre || "").trim();
+    if (!nombre) return this._toast("El plato necesita un nombre.", null, true);
     const entries = [];
     for (const row of this._ings) {
-      let id = row.id ?? names.get(row.nombre.toLowerCase());
-      if (id == null) {
-        // An ingredient chosen as «new»: create it first, then use its id (kept on the row, so a retry does not repeat it).
+      if (row.id == null) {
+        // An ingredient written as new: create it first, then use its id (kept on the row, so a retry does not repeat it).
         const made = await this._call("crear_ingrediente", { nombre: row.nombre });
-        if (!made) return;
-        id = made.ingrediente_id;
-        names.set(row.nombre.toLowerCase(), id);
+        if (!made) return this._renderSheet();
+        row.id = made.ingrediente_id;
       }
-      row.id = id;
-      entries.push({ ingredient_id: id, spec: row.spec.trim() });
+      entries.push({ ingredient_id: row.id, spec: row.spec.trim() });
     }
-    const body = { nombre, categorias: this._form.categorias, ingredientes: entries, pasos: parseStepLines(this._form.pasos) };
-    const ok =
-      this._editing === "new"
-        ? await this._call("crear_plato", body)
-        : await this._call("editar_plato", { plato_id: this._editing, ...body });
-    if (ok) this._editing = null;
-    this._render();
+    const body = { nombre, categorias: [...this._form.cats], ingredientes: entries, pasos: parseStepLines(this._form.pasos || "") };
+    const { id } = this._sheet;
+    const ok = id == null ? await this._call("crear_plato", body) : await this._call("editar_plato", { plato_id: id, ...body });
+    if (!ok) return this._renderSheet();
+    this._dialog.close();
+    this._toast(`${nombre}, guardado`);
   }
 
   // Rendering ------------------------------------------------------------------------------------------------
 
-  _render({ keepFocus } = {}) {
-    if (!this._config) return;
-    if (this._drag?.active) { this._dirty = true; return; } // rebuilding now would drop the slot being dragged
-    this.shadowRoot.innerHTML = this._compose();
-    if (keepFocus) {
-      const input = this.shadowRoot.querySelector(`[data-f="${keepFocus}"]`);
-      input?.focus();
-      input?.setSelectionRange(input.value.length, input.value.length);
-    }
+  /** Redraw the card, keeping the focus and the text of the field being used. */
+  _render() {
+    if (!this._config || !this._hass) return;
+    if (this._drag?.active) { this._dirty = true; return; } // rebuilding now would drop the dish being dragged
+    this._dirty = false;
+    this._swap(this._app, this._compose());
+    // The open sheet shows live data too, except while something is being typed in it.
+    if (this._sheet && this._sheet.k !== "form" && !this._sheetEl.contains(this.shadowRoot.activeElement?.closest?.("input, textarea"))) this._renderSheet();
   }
 
-  /**
-   * Typing in a search box: swap only the regions marked `data-live` (the result lists and the buttons that depend on the
-   * text), never the text box. Rebuilding the box loses its focus, which closes the keyboard on a phone.
-   */
-  _liveUpdate(field) {
-    if (!this._config || this._drag?.active) return;
-    const fresh = document.createElement("template");
-    fresh.innerHTML = this._compose(); // a template is inert: nothing loads or runs
-    for (const old of this.shadowRoot.querySelectorAll("[data-live]")) {
-      const next = fresh.content.querySelector(`[data-live="${old.dataset.live}"]`);
-      if (!next) return this._render({ keepFocus: field }); // the screen changed shape: fall back to a full render
-      old.innerHTML = next.innerHTML;
-    }
+  _renderSheet() {
+    if (this._sheet) this._swap(this._sheetEl, this._composeSheet());
+  }
+
+  _swap(host, html) {
+    const active = host.contains(this.shadowRoot.activeElement) ? this.shadowRoot.activeElement : null;
+    const f = active?.dataset.f;
+    const range = f ? [active.selectionStart, active.selectionEnd] : null;
+    const key = active && !f ? ["a", "uid", "id", "fecha", "momento", "v", "n"].filter((k) => active.dataset[k] !== undefined) : [];
+    const selector = f ? `[data-f="${f}"]` : key.map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]`).join("");
+    host.innerHTML = html;
+    if (!selector) return;
+    const next = host.querySelector(selector);
+    next?.focus({ preventScroll: true });
+    if (range) next?.setSelectionRange(...range);
+  }
+
+  /** A picture, or the initial of the name. `cls` is "disc" for the coloured circle. */
+  _pic(name, file, cls = "", style = "") {
+    const initial = esc([...String(name)][0]?.toUpperCase() ?? "?");
+    const known = isLineArt.has(file) ? `seen${isLineArt.get(file) ? " ink" : ""}` : "";
+    const inner = file ? `<img class="${known}" src="${IMAGES_URL}/${esc(file)}" data-file="${esc(file)}" data-i="${initial}" alt="" loading="lazy">` : initial;
+    return `<span class="ic ${cls}" ${style ? `style="${style}"` : ""} aria-hidden="true">${inner}</span>`;
+  }
+
+  _ingFile(id) {
+    return this._data.ingredientes.find((i) => i.id === id)?.imagen || "";
+  }
+
+  /** The picture of a shopping item: the one the integration answers, or that of the ingredient with the same name. */
+  _itemFile(name) {
+    return this._imgs.get(name) || this._data?.ingredientes.find((i) => sameName(i.nombre, name))?.imagen || "";
+  }
+
+  /** The disc of a dish: the picture its own name suggests, or its first ingredient's; the colour is that of its aisle. */
+  _dishDisc(m) {
+    const file = this._imgs.get(m.nombre) || m.ingredientes.map((i) => this._ingFile(i.id)).find(Boolean) || "";
+    const color = file ? AISLE_COLORS[aisleOf(m.nombre, file)] : "";
+    return this._pic(m.nombre, file, "disc", color ? `--c:${color}` : "");
   }
 
   _compose() {
     const data = this._data;
-    const body = !data
-      ? `<div class="banner error">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</div>`
-      : this._screen === "menu"
-        ? this._renderMenu(data)
-        : this._screen === "platos"
-          ? this._renderMeals(data)
-          : this._screen === "ingredientes"
-            ? this._renderIngredients(data)
-            : this._screen === "bring"
-              ? this._renderBring(data)
-              : this._renderCategories(data);
-    const tab = (s, label) =>
-      `<button data-a="tab" data-screen="${s}" role="tab" aria-selected="${this._screen === s}">${label}</button>`;
-    return `<style>${STYLE}</style><ha-card>
-      <div class="head"><h2>${esc(this._config.title)}</h2>
-        <div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("platos", "Platos")}${tab("ingredientes", "Ingredientes")}${tab("categorias", "Categorías")}${tab("bring", "Bring!")}</div></div>
-      ${this._error ? `<div class="banner error" role="alert">${esc(this._error)}</div>` : ""}
-      ${this._notice ? `<div class="banner ok" role="status">${esc(this._notice)}</div>` : ""}
-      <div class="wrap">${body}</div></ha-card>`;
+    if (!data) {
+      return `<div class="tabs"></div><div class="paper"><h1>${esc(this._config.title)}</h1>
+        <p class="msg" role="alert">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</p></div>`;
+    }
+    const main = this._entities[0];
+    const open = main && this._lists.get(main)?.loaded ? this._items(main).filter((i) => i.status === "needs_action").length : 0;
+    const tab = (v, label, n = 0) =>
+      `<button data-a="tab" data-v="${v}" role="tab" aria-selected="${this._screen === v}">${label}${n ? `<span class="num">${n}</span>` : ""}</button>`;
+    const body = this._screen === "menu" ? this._menu(data) : this._screen === "compra" ? this._shopping() : this._kitchen(data);
+    return `<div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("compra", "Ticket", open)}${tab("platos", "Platos")}</div>${body}`;
   }
 
-  _slotButton(day, key, label) {
-    const meal = day[key];
-    const isSource = this._moving && this._moving.fecha === day.fecha && this._moving.momento === key;
-    const empty = this._moving ? "Mover aquí" : "+ Añadir";
-    return `<button class="slot ${meal ? "filled" : ""} ${isSource ? "moving" : ""}" data-a="slot" data-fecha="${day.fecha}" data-momento="${key}"
-      ${this._busy ? "disabled" : ""}><small>${label}</small>${meal ? esc(meal.nombre) : empty}${meal ? '<span class="grip" aria-hidden="true"></span>' : ""}</button>`;
+  _menu(data) {
+    const week = weeksOf(this._dias)[this._week] ?? [];
+    const past = week.filter((d) => d.fecha < data.hoy);
+    const shown = this._showPast ? week : week.filter((d) => d.fecha >= data.hoy);
+    const moving = this._moving && this._meal(this._moving);
+    if (this._moving && !moving) this._moving = null; // the dish is gone (changed elsewhere): leave move mode
+    const slot = (d, momento) => {
+      const meal = d[momento];
+      const source = moving && this._moving.fecha === d.fecha && this._moving.momento === momento;
+      return `<button class="slot ${meal ? "filled" : ""} ${source ? "moving" : ""}" data-a="slot" data-fecha="${d.fecha}" data-momento="${momento}">
+        <span class="name">${meal ? esc(meal.nombre) : moving ? "Mover aquí" : "Elegir plato"}</span><small>${momento}</small>${meal ? '<span class="grip" aria-hidden="true"></span>' : ""}</button>`;
+    };
+    const days = shown
+      .map((d, i) => {
+        const p = dayParts(d.fecha);
+        const today = d.fecha === data.hoy;
+        return `<div class="day ${i ? "" : "first"} ${today ? "today" : ""} ${d.fecha < data.hoy ? "past" : ""}">
+          <div class="date"><small>${today ? "Hoy" : p.weekday}</small>${p.day}</div><div>${SLOTS.map((m) => slot(d, m)).join("")}</div></div>`;
+      })
+      .join("");
+    const stats = weekStats(week, data.hoy);
+    const empty = week.some((d) => d.fecha >= data.hoy && (!d.comida || !d.cena));
+    const missing = this._entities.length ? this._needs().filter((n) => n.estado === "falta").length : 0;
+    return `<div class="paper"><h1>${esc(this._config.title)}</h1>
+      <p class="sub">${esc(weekName(this._week))}, ${esc(weekRange(week))}. ${stats.asignadas} de ${stats.total} comidas.</p>
+      <p class="sub" style="margin:0"><button class="link" data-a="week">${this._week ? "Ver esta semana" : "Ver la próxima"}</button>${past.length ? `<button class="link" data-a="past">${this._showPast ? "Ocultar días pasados" : `Días pasados (${past.length})`}</button>` : ""}</p>
+      ${moving ? `<div class="moving-bar" role="status"><span>Toca dónde quieres «${esc(moving.nombre)}»</span><button class="link" data-a="cancel-move">Cancelar</button></div>` : ""}
+      ${days}
+      <div class="btns">${empty ? '<button class="btn" data-a="suggest">Sugerencia del chef</button>' : ""}
+        ${missing ? `<button class="btn sec" data-a="needs">Pedir ${plural(missing, "ingrediente", "ingredientes")}</button>` : ""}</div></div>`;
   }
 
-  _renderMenu(data) {
-    if (this._picker) return this._renderPicker(data);
-    // One block per week, each with its own name, date range and summary, so it is clear where a week ends.
-    const moving = this._moving && data.dias.find((d) => d.fecha === this._moving.fecha)?.[this._moving.momento];
-    if (this._moving && !moving) this._moving = null; // the meal is gone (changed elsewhere): leave move mode
-    const hint = moving
-      ? `<div class="banner moving" role="status"><span>Moviendo «${esc(moving.nombre)}»: toca el hueco de destino. Si tiene plato, se intercambian.</span><button class="btn ghost" data-a="cancel-move">Cancelar</button></div>`
-      : `<p class="hint">Toca un hueco para elegir plato. Arrastra un plato a otro hueco para moverlo o intercambiarlo (con el ratón, desde cualquier punto; en el móvil, desde el asa de la derecha).</p>`;
-    return hint + weeksOf(data.dias)
-      .map((week, i) => {
-        const stats = weekStats(week, data.hoy);
-        const tone = stats.asignadas === stats.total ? "ok" : stats.dias_vacios.length ? "warn" : "";
-        const days = week
-          .map((d) => {
-            const p = dayParts(d.fecha);
-            const cls = [d.fecha === data.hoy ? "today" : "", d.fecha < data.hoy ? "past" : ""].join(" ");
-            return `<div class="day ${cls}">
-              <div class="when"><span>${p.weekday}</span><span>${p.day} ${p.month}</span></div>
-              ${this._slotButton(d, "comida", "Comida")}${this._slotButton(d, "cena", "Cena")}</div>`;
+  _shopping() {
+    const wrap = (inner) => `<div class="paper ticket"><h2>LISTA DE LA COMPRA</h2>${inner}</div>`;
+    const main = this._config.bring_entity;
+    if (!main) return wrap(`<hr><p>Añade en Home Assistant la integración oficial «Bring!» y pon su lista en la tarjeta: <code>bring_entity: todo.…</code></p>`);
+    if (!this._hass.states[main]) return wrap(`<p class="msg" role="alert">No encuentro <code>${esc(main)}</code>.</p>`);
+    const entity = this._list;
+    const list = this._lists.get(entity);
+    const count = (e) => (this._lists.get(e)?.loaded ? this._items(e).filter((i) => i.status === "needs_action").length : "");
+    const tabs = this._entities.length > 1
+      ? `<div class="lists" role="tablist">${this._entities.map((e) => `<button data-a="list" data-id="${esc(e)}" role="tab" aria-selected="${e === entity}">${esc(this._listName(e))} ${count(e)}</button>`).join("")}</div>`
+      : "";
+    if (list?.error) return wrap(`${tabs}<p class="msg" role="alert">${esc(list.error)}</p>`);
+    if (!list?.loaded) return wrap(`${tabs}<hr><p class="empty">Imprimiendo…</p>`);
+    const items = this._ticket(entity);
+    const off = items.filter((i) => i.status !== "needs_action").length;
+    const lines = byAisle(items, (n) => this._itemFile(n))
+      .map(([aisle, group]) => `<p class="aisle">${AISLES[aisle]}</p>${group
+        .map((i) => {
+          const done = i.status !== "needs_action";
+          return `<button class="line ${done ? "off" : ""}" data-a="tick" data-uid="${esc(i.uid)}" aria-pressed="${done}">
+            ${this._pic(i.summary, this._itemFile(i.summary))}<span class="t">${esc(i.summary)}</span><em>${esc(i.description || "")}</em></button>`;
+        })
+        .join("")}`)
+      .join("");
+    const recent = [...new Set(list.items.filter((i) => i.status === "completed").map((i) => i.summary).concat(this._data.ingredientes.map((i) => i.nombre)))];
+    const bars = 46;
+    const missing = this._needs().filter((n) => n.estado === "falta").length;
+    return wrap(`${tabs}<hr>${lines || '<p class="empty">Nada pendiente.</p>'}<hr>
+      <p class="total"><span>En el carro</span><span>${off} de ${items.length}</span></p>
+      ${off ? '<button class="plain" data-a="todo-end">Terminar compra</button>' : ""}
+      <form class="add" data-submit="todo-add"><input class="field" type="text" data-f="nuevo" list="hg-recent" placeholder="Añadir artículo" aria-label="Añadir a la lista" value="${esc(this._form.nuevo || "")}" autocomplete="off" enterkeyhint="done">
+        <button class="btn">Añadir</button></form>
+      <datalist id="hg-recent">${recent.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+      ${items.length ? '<p class="hint">Mantén pulsado un artículo para editarlo.</p>' : ""}
+      ${missing && entity === this._entities[0] ? `<button class="plain" data-a="needs">${missing === 1 ? "Falta 1 ingrediente" : `Faltan ${missing} ingredientes`} del menú</button>` : ""}
+      <div class="code" role="img" aria-label="${off} de ${items.length} en el carro">${Array.from({ length: bars }, (_, i) => `<i class="${items.length && i / bars < off / items.length ? "on" : ""}" style="flex:${1 + ((i * 7) % 4)}"></i>`).join("")}</div>`);
+  }
+
+  _catChips(data) {
+    if (!data.categorias.length) return "";
+    return `<div class="chips">${data.categorias.map((c) => `<button class="chip" data-a="cat" data-id="${c.id}" aria-pressed="${this._cat === c.id}">${esc(c.nombre)}</button>`).join("")}</div>`;
+  }
+
+  /** Search box, categories and the dishes that match; `action` is what tapping a dish does. */
+  _dishSearch(data, action) {
+    const rows = filterMeals(data.platos, this._form.q || "", this._cat)
+      .map((m) => {
+        const when = this._last[m.nombre];
+        const p = when && dayParts(when);
+        const note = p ? `Última vez el ${p.day} ${p.month}` : m.ingredientes.length ? plural(m.ingredientes.length, "ingrediente", "ingredientes") : "Sin ingredientes";
+        return `<button class="rowi" data-a="${action}" data-id="${m.id}">${this._dishDisc(m)}<span class="t"><b>${esc(m.nombre)}</b><small>${note}</small></span></button>`;
+      })
+      .join("");
+    return `<input class="field" type="text" data-f="q" data-search placeholder="Buscar plato o ingrediente" aria-label="Buscar plato o ingrediente" value="${esc(this._form.q || "")}" autocomplete="off">
+      ${this._catChips(data)}<div data-live="dishes">${rows || '<p class="empty">Ningún plato coincide.</p>'}</div>`;
+  }
+
+  _kitchen(data) {
+    if (this._sub === "ingredientes") return this._ingredients(data);
+    if (this._sub === "categorias") return this._categories(data);
+    return `<div class="paper"><h1>Nuestros platos</h1>
+      <div class="btns" style="margin:16px 0"><button class="btn" data-a="new-meal">Nuevo plato</button>
+        <button class="btn sec" data-a="sub" data-v="ingredientes">Ingredientes</button><button class="btn sec" data-a="sub" data-v="categorias">Categorías</button></div>
+      ${this._dishSearch(data, "dish")}</div>`;
+  }
+
+  _ingredients(data) {
+    const typed = (this._form.qi || "").trim();
+    const exists = data.ingredientes.some((i) => sameName(i.nombre, typed));
+    const usage = ingredientUsage(data.platos);
+    const rows = filterIngredients(data.ingredientes, typed)
+      .map((i) => `<button class="rowi" data-a="ing" data-id="${i.id}">${this._pic(i.nombre, i.imagen)}<span class="t"><b>${esc(i.nombre)}</b>
+        <small>${usage.get(i.id) ? `En ${plural(usage.get(i.id), "plato", "platos")}` : "Sin usar"}</small></span></button>`)
+      .join("");
+    return `<div class="paper"><h1>Ingredientes</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
+      <input class="field" type="text" data-f="qi" data-search placeholder="Buscar o crear ingrediente" aria-label="Buscar o crear ingrediente" value="${esc(this._form.qi || "")}" autocomplete="off">
+      <div data-live="ings">${typed && !exists ? `<div class="btns"><button class="btn" data-a="add-ing">Crear «${esc(typed)}»</button></div>` : ""}
+      ${rows || '<p class="empty">Ningún ingrediente coincide.</p>'}</div>
+      <div class="btns"><button class="btn sec" data-a="download-imgs">Descargar imágenes de Bring!</button></div></div>`;
+  }
+
+  _categories(data) {
+    const rows = data.categorias
+      .map((c) => `<div class="rowi"><span class="t"><b>${esc(c.nombre)}</b><small>${plural(data.platos.filter((p) => p.categorias.includes(c.id)).length, "plato", "platos")}</small></span>
+        <button class="link" data-a="delete-cat" data-id="${c.id}">Borrar</button></div>`)
+      .join("");
+    return `<div class="paper"><h1>Categorías</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
+      <form class="add" data-submit="add-cat"><input class="field" type="text" data-f="categoria" placeholder="Nueva categoría" aria-label="Nueva categoría" value="${esc(this._form.categoria || "")}" autocomplete="off"><button class="btn">Añadir</button></form>
+      ${rows || '<p class="empty">No hay categorías.</p>'}</div>`;
+  }
+
+  // The bottom sheet -----------------------------------------------------------------------------------------
+
+  _head(title, sub = "") {
+    const back = this._sheet.back ? '<button class="link" data-a="back">Volver</button>' : '<button class="link" data-a="close">Cerrar</button>';
+    return `<div class="top"><div><h2>${esc(title)}</h2>${sub ? `<p class="hint">${sub}</p>` : ""}</div>${back}</div>`;
+  }
+
+  _composeSheet() {
+    const data = this._data;
+    const off = this._busy ? "disabled" : "";
+    const s = this._sheet;
+    switch (s.k) {
+      case "slot": {
+        const meal = this._meal(s);
+        const when = `${s.momento === "cena" ? "Cena" : "Comida"} del ${dayName(s.fecha)} ${dayParts(s.fecha).day}`;
+        return `${this._head(meal ? meal.nombre : s.momento === "cena" ? "¿Qué cenamos?" : "¿Qué comemos?", when)}
+          ${meal ? `<div class="btns" style="margin:0 0 14px"><button class="btn sec" data-a="dish" data-id="${meal.id}">Ver receta</button><button class="btn sec" data-a="start-move">Mover</button><button class="btn sec" data-a="clear">Quitar</button></div>` : ""}
+          ${this._dishSearch(data, "pick")}`;
+      }
+      case "dish": {
+        const m = this._dish(s.id);
+        if (!m) return this._head("Este plato ya no existe");
+        const cats = data.categorias.filter((c) => m.categorias.includes(c.id)).map((c) => c.nombre).join(", ");
+        const ings = m.ingredientes
+          .map((i) => `<div class="rowi" style="min-height:48px">${this._pic(i.nombre, this._ingFile(i.id))}<span class="t">${esc(i.nombre)}</span><span>${esc(i.spec || "")}</span></div>`)
+          .join("");
+        return `${this._head(m.nombre, esc(cats))}
+          <h3>Ingredientes</h3>${ings || '<p class="hint">Aún no tiene ingredientes. Añádelos para poder pasarlos a la compra.</p>'}
+          ${m.pasos.length ? `<h3>Pasos</h3><ol>${m.pasos.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>` : ""}
+          <div class="btns"><button class="btn" data-a="edit-meal" data-id="${m.id}">Editar plato</button></div>`;
+      }
+      case "form":
+        return this._mealForm(data, off);
+      case "needs": {
+        const order = { falta: 0, reciente: 1, lista: 2 };
+        const rows = [...s.needs]
+          .sort((a, b) => order[a.estado] - order[b.estado])
+          .map((n) => {
+            const file = data.ingredientes.find((i) => i.nombre === n.nombre)?.imagen;
+            const note = n.estado === "lista" ? "Ya está en la lista" : n.estado === "reciente" ? "Comprado hace poco, márcalo si falta" : esc(n.platos.join(", "));
+            return `<button class="rowi" data-a="need" data-n="${esc(n.nombre)}" ${n.estado === "lista" ? 'disabled style="opacity:.5"' : `aria-pressed="${s.on.has(n.nombre)}"`}>
+              ${this._pic(n.nombre, file)}<span class="t"><b>${esc(n.nombre)}</b>${n.spec ? `, ${esc(n.spec)}` : ""}<small>${note}</small></span>${n.estado === "lista" ? "" : '<i class="tick"></i>'}</button>`;
           })
           .join("");
-        return `<section class="week-block">
-          <div class="week-head"><span class="week-name">${esc(weekName(i))}</span>
-            <span class="week-range">${esc(weekRange(week))}</span>
-            <span class="summary ${tone}">${esc(weekSummaryText(stats))}</span></div>
-          <div class="week">${days}</div></section>`;
-      })
-      .join("");
-  }
-
-  _renderPicker(data) {
-    const { fecha, momento } = this._picker;
-    const p = dayParts(fecha);
-    const day = data.dias.find((d) => d.fecha === fecha);
-    const meals = filterMeals(data.platos, this._form.q, this._form.cat);
-    const chips = data.categorias
-      .map((c) => `<button class="chip" data-a="cat-filter" data-cat="${c.id}" aria-pressed="${this._form.cat === c.id}">${esc(c.nombre)}</button>`)
-      .join("");
-    const rows = meals
-      .map(
-        (m) => `<div class="item"><span class="name">${esc(m.nombre)}</span>
-          <button class="btn" data-a="pick" data-id="${m.id}" ${this._busy ? "disabled" : ""}>Asignar</button></div>`,
-      )
-      .join("");
-    return `<p class="panel-title">${SLOT_LABEL[momento]} · ${p.weekday} ${p.day} ${p.month}</p>
-      <div class="row"><input type="text" data-f="q" placeholder="Buscar plato o ingrediente" value="${esc(this._form.q)}" autofocus />
-        ${day?.[momento] ? `<button class="btn ghost" data-a="start-move">Mover o intercambiar</button><button class="btn ghost" data-a="clear">Quitar «${esc(day[momento].nombre)}»</button>` : ""}
-        <button class="btn ghost" data-a="close">Cancelar</button></div>
-      <div class="chips">${chips}</div>
-      <div class="list" data-live="results">${rows || `<div class="empty">Ningún plato coincide.</div>`}</div>`;
-  }
-
-  _renderMeals(data) {
-    if (this._editing != null) return this._renderMealForm(data);
-    const meals = filterMeals(data.platos, this._form.q, this._form.cat);
-    const catName = new Map(data.categorias.map((c) => [c.id, c.nombre]));
-    const chips = data.categorias
-      .map((c) => `<button class="chip" data-a="cat-filter" data-cat="${c.id}" aria-pressed="${this._form.cat === c.id}">${esc(c.nombre)}</button>`)
-      .join("");
-    const rows = meals
-      .map(
-        (m) => `<div class="item"><span class="name">${esc(m.nombre)}
-            <div class="meta">${esc(m.categorias.map((c) => catName.get(c)).filter(Boolean).join(" · ") || "Sin categoría")}</div></span>
-          <button class="btn ghost" data-a="edit-meal" data-id="${m.id}">Editar</button></div>`,
-      )
-      .join("");
-    return `<div class="row"><input type="text" data-f="q" placeholder="Buscar plato o ingrediente" value="${esc(this._form.q)}" />
-        <button class="btn" data-a="new-meal">+ Nuevo plato</button></div>
-      <div class="chips">${chips}</div>
-      <div class="list" data-live="results">${rows || `<div class="empty">No hay platos.</div>`}</div>`;
-  }
-
-  _renderMealForm(data) {
-    const isNew = this._editing === "new";
-    const chips = data.categorias
-      .map((c) => `<button class="chip" data-a="toggle-cat" data-cat="${c.id}" aria-pressed="${this._form.categorias.includes(c.id)}">${esc(c.nombre)}</button>`)
-      .join("");
-    return `<p class="panel-title">${isNew ? "Nuevo plato" : "Editar plato"}</p>
-      <label for="nombre">Nombre</label>
-      <input id="nombre" type="text" data-f="nombre" value="${esc(this._form.nombre)}" />
-      <label>Categorías</label><div class="chips">${chips || '<span class="meta">Crea categorías en su pestaña.</span>'}</div>
-      <label>Ingredientes</label>${this._renderIngredientPicker(data)}
-      <label for="pasos">Pasos (uno por línea)</label>
-      <textarea id="pasos" data-f="pasos">${esc(this._form.pasos)}</textarea>
-      <div class="row" style="margin-top:12px">
-        <button class="btn" data-a="save-meal" ${this._busy ? "disabled" : ""}>Guardar</button>
-        <button class="btn ghost" data-a="close">Cancelar</button>
-        ${isNew ? "" : `<button class="btn danger" data-a="delete-meal" data-id="${this._editing}">Borrar</button>`}</div>`;
-  }
-
-  /** Search the downloaded pictures by name (accents and case ignored) and assign one to the ingredient. */
-  /** Who the open picker is for: an ingredient or a Bring! item (`imagen` is its current picture). */
-  _imgTarget() {
-    if (this._imgItem != null) return { nombre: this._imgItem, imagen: this._todoImgs.get(this._imgItem) || "", quitar: "Automática" };
-    const ing = this._data?.ingredientes.find((i) => i.id === this._imgFor);
-    return ing ? { nombre: ing.nombre, imagen: ing.imagen, quitar: "Quitar" } : null;
-  }
-
-  _renderImagePicker() {
-    const ing = this._imgTarget();
-    if (!ing) return "";
-    return `<div class="item" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
-        <div class="row" style="margin:0"><strong class="name">Imagen de ${esc(ing.nombre)}</strong>
-          ${ing.imagen || this._imgItem != null ? `<button class="btn ghost" data-a="img-set" data-file="">${ing.quitar}</button>` : ""}
-          <button class="btn ghost" data-a="img-close">Cerrar</button></div>
-        <input type="text" data-f="qimg" placeholder="Escribe para filtrar o desplázate por todas" value="${esc(this._form.qimg || "")}" />
-        <div class="meta" data-count>${this._imageCount()}</div>
-        <div class="imgs" data-grid>${this._imageCells(ing)}</div></div>`;
-  }
-
-  _imageCount() {
-    const found = filterIngredients(this._imgAll, this._form.qimg || "").length;
-    return found === this._imgAll.length ? `${found} imágenes` : `${found} de ${this._imgAll.length}`;
-  }
-
-  /** The grid of pictures that match the search text, for the ingredient `ing`. */
-  _imageCells(ing) {
-    const found = filterIngredients(this._imgAll, this._form.qimg || "");
-    const cells = found
-      .map((r) => `<button data-a="img-set" data-file="${esc(r.imagen)}" aria-pressed="${r.imagen === ing.imagen}" title="${esc(r.nombre)}">
-          <img src="${IMAGES_URL}/${esc(r.imagen)}" alt="" loading="lazy" /><span>${esc(r.nombre)}</span></button>`)
-      .join("");
-    const none = this._imgAll.length
-      ? "Ninguna imagen coincide."
-      : "Aún no hay imágenes: pulsa «Descargar imágenes de Bring!» (también puedes dejar tus PNG en www/homeapi/items/).";
-    return cells || `<span class="meta">${none}</span>`;
-  }
-
-  /** Typing in the picture search: replace only the grid and the counter, so the text box keeps focus and the keyboard. */
-  _updateImageGrid() {
-    const ing = this._imgTarget();
-    const grid = this.shadowRoot.querySelector("[data-grid]");
-    if (!ing || !grid) return this._render({ keepFocus: "qimg" });
-    grid.innerHTML = this._imageCells(ing);
-    grid.scrollTop = 0;
-    this.shadowRoot.querySelector("[data-count]").textContent = this._imageCount();
-  }
-
-  _renderIngredients(data) {
-    const usage = ingredientUsage(data.platos);
-    const list = filterIngredients(data.ingredientes, this._form.qi);
-    const typed = this._form.qi.trim();
-    const exists = data.ingredientes.some((i) => i.nombre.toLowerCase() === typed.toLowerCase());
-    const rows = list
-      .map((i) => {
-        if (this._renaming === i.id) {
-          return `<div class="item"><input type="text" data-f="renombrar" value="${esc(this._form.renombrar)}" aria-label="Nuevo nombre" />
-            <button class="btn" data-a="save-ing" ${this._busy ? "disabled" : ""}>Guardar</button>
-            <button class="btn ghost" data-a="cancel-ing">Cancelar</button></div>`;
-        }
-        const n = usage.get(i.id) || 0;
-        return `<div class="item ing">${this._thumb(i.imagen)}<span class="name">${esc(i.nombre)}
-            <div class="meta">${n ? `En ${n} ${n === 1 ? "plato" : "platos"}` : "Sin usar"}</div></span>
-          <span class="acts"><button class="btn ghost" data-a="img-open" data-id="${i.id}" aria-label="Imagen de ${esc(i.nombre)}" ${this._busy ? "disabled" : ""}>🖼</button>
-          <button class="btn ghost" data-a="rename-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Renombrar</button>
-          <button class="btn danger" data-a="delete-ing" data-id="${i.id}" ${this._busy ? "disabled" : ""}>Borrar</button></span></div>`;
-      })
-      .join("");
-    const without = data.ingredientes.filter((i) => !i.imagen).length;
-    return `${this._imgFor != null ? this._renderImagePicker() : ""}<div class="row"><input type="text" data-f="qi" placeholder="Buscar o crear ingrediente" value="${esc(this._form.qi)}" />
-        <span data-live="create" style="display:contents"><button class="btn" data-a="add-ing" ${this._busy || !typed || exists ? "disabled" : ""}>${typed && !exists ? `+ Crear «${esc(typed)}»` : "+ Crear"}</button></span></div>
-      <p class="hint">Los ingredientes se reutilizan entre platos. Al crear un plato también se crean solos si escribes uno nuevo.</p>
-      <div class="row"><button class="btn ghost" data-a="download-imgs" ${this._busy ? "disabled" : ""}>Descargar imágenes de Bring!</button>
-        <span class="meta">${without ? `${without} sin imagen: pulsa 🖼 para elegir una.` : "Todos tienen imagen."}</span></div>
-      <div class="list" data-live="results">${rows || `<div class="empty">${typed ? "Ningún ingrediente coincide." : "No hay ingredientes."}</div>`}</div>`;
-  }
-
-  _renderBring(data) {
-    const planned = plannedMeals(data.dias, data.hoy);
-    const picked = planned.filter((m) => this._bringSel.has(m.id)).length;
-    const when = (m) =>
-      m.cuando
-        .map((c) => {
-          const p = dayParts(c.fecha);
-          return `${p.weekday} ${p.day} ${p.month} (${SLOT_LABEL[c.momento].toLowerCase()})`;
-        })
-        .join(" · ");
-    const rows = planned
-      .map(
-        (m) => `<div class="item"><span class="name">${esc(m.nombre)}<div class="meta">${esc(when(m))}</div></span>
-          <button class="chip" data-a="bring-toggle" data-id="${m.id}" aria-pressed="${this._bringSel.has(m.id)}">${this._bringSel.has(m.id) ? "✓ Incluido" : "Incluir"}</button></div>`,
-      )
-      .join("");
-    if (!this._config.bring_entity) return this._renderTodo();
-    const send = `<p class="panel-title">Enviar a Bring!</p>
-      <p class="hint">Elige los platos planificados desde hoy. Se añaden sus ingredientes a la lista; si ya están, se suman las cantidades (enviar dos veces el mismo plato las duplica).</p>
-      <div class="list">${rows || `<div class="empty">No hay platos planificados desde hoy.</div>`}</div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn" data-a="bring-send" ${this._busy || !picked ? "disabled" : ""}>Enviar ${picked || ""} ${picked === 1 ? "plato" : "platos"} a Bring!</button>
-        ${planned.length ? `<button class="btn ghost" data-a="bring-all">${picked === planned.length ? "Quitar todos" : "Seleccionar todos"}</button>` : ""}</div>`;
-    return send + this._renderTodo();
-  }
-
-  _renderTodo() {
-    const entity = this._config.bring_entity;
-    const head = `<p class="panel-title" style="margin-top:22px">Lista de Bring!</p>`;
-    if (!entity) {
-      return `<p class="panel-title">Bring!</p><p class="hint">Para enviar la compra y editar la lista desde aquí: añade en Home Assistant la integración oficial «Bring!» y pon su lista en la tarjeta (<code>bring_entity: todo.…</code>).</p>`;
+        const without = [...new Map(this._dias.filter((d) => d.fecha >= data.hoy).flatMap((d) => [d.comida, d.cena]).filter((m) => m && !this._dish(m.id)?.ingredientes.length).map((m) => [m.id, m.nombre])).values()];
+        return `${this._head("Del menú a la compra", "Quita lo que ya tengas en casa.")}${rows}
+          ${without.length ? `<p class="hint">Sin ingredientes guardados: ${esc(without.join(", "))}.</p>` : ""}
+          <div class="foot"><div class="btns" style="margin:0"><button class="btn" data-a="needs-send" ${s.on.size ? "" : "disabled"}>Añadir ${s.on.size} a ${esc(this._listName(this._entities[0]))}</button></div></div>`;
+      }
+      case "item": {
+        const name = this._items(this._list).find((i) => i.uid === s.uid)?.summary ?? this._form.enombre;
+        return `${this._head(name)}<form data-submit="todo-save"><label for="enombre">Nombre</label>
+          <input class="field" id="enombre" type="text" data-f="enombre" value="${esc(this._form.enombre)}" autocomplete="off">
+          <label for="espec">Cantidad o nota</label><input class="field" id="espec" type="text" data-f="espec" value="${esc(this._form.espec)}" autocomplete="off">
+          <div class="btns"><button class="btn">Guardar</button><button type="button" class="btn sec" data-a="image" data-nombre="${esc(name)}">Cambiar imagen</button>
+            <button type="button" class="btn bad" data-a="todo-remove">Quitar de la lista</button></div></form>`;
+      }
+      case "ing": {
+        const ing = data.ingredientes.find((i) => i.id === s.id);
+        if (!ing) return this._head("Este ingrediente ya no existe");
+        const used = data.platos.filter((p) => p.ingredientes.some((i) => i.id === ing.id)).map((p) => p.nombre);
+        return `${this._head(ing.nombre, used.length ? `En ${esc(used.join(", "))}` : "Sin usar en ningún plato")}
+          <form data-submit="save-ing"><label for="renombrar">Nombre</label><input class="field" id="renombrar" type="text" data-f="renombrar" value="${esc(this._form.renombrar)}" autocomplete="off">
+          <div class="btns"><button class="btn" ${off}>Guardar</button><button type="button" class="btn sec" data-a="image" data-id="${ing.id}">Cambiar imagen</button>
+            <button type="button" class="btn bad" data-a="delete-ing" ${off}>Borrar</button></div></form>`;
+      }
+      case "image": {
+        const ing = s.id != null && data.ingredientes.find((i) => i.id === s.id);
+        const name = s.nombre ?? ing?.nombre ?? "";
+        const current = s.nombre != null ? this._imgs.get(s.nombre) : ing?.imagen;
+        const cells = filterIngredients(this._imgAll, this._form.qimg || "")
+          .map((r) => `<button data-a="image-set" data-file="${esc(r.imagen)}" aria-pressed="${r.imagen === current}">${this._pic(r.nombre, r.imagen)}<span>${esc(r.nombre)}</span></button>`)
+          .join("");
+        return `${this._head(`Imagen de ${name}`)}
+          <input class="field" type="text" data-f="qimg" data-search placeholder="Buscar imagen" aria-label="Buscar imagen" value="${esc(this._form.qimg || "")}" autocomplete="off">
+          <div class="btns"><button class="btn sec" data-a="image-set" data-file="">${s.nombre != null ? "Elegir automáticamente" : "Sin imagen"}</button></div>
+          <div class="imgs" data-live="imgs">${cells || `<p class="hint" style="grid-column:1/-1">${this._imgAll.length ? "Ninguna imagen coincide." : "Aún no hay imágenes. Descárgalas desde Platos, Ingredientes."}</p>`}</div>`;
+      }
     }
-    if (!this._hass?.states[entity]) return `${head}<div class="banner error">No encuentro <code>${esc(entity)}</code>.</div>`;
-    if (!this._todo.loaded) return `${head}<div class="empty">Cargando…</div>`;
-    if (this._todo.error) return `${head}<div class="banner error" role="alert">${esc(this._todo.error)}</div>`;
-    const rows = this._todo.items
-      .map((it) => {
-        if (this._editTodo === it.uid) {
-          return `<div class="item tile-edit" style="flex-wrap:wrap"><input type="text" data-f="enombre" value="${esc(this._form.enombre)}" aria-label="Nombre" style="flex:1 1 10rem" />
-            <input type="text" data-f="espec" value="${esc(this._form.espec)}" placeholder="Cantidad" aria-label="Cantidad" style="flex:1 1 6rem" />
-            <button class="btn ghost" data-a="img-item-open" aria-label="Elegir imagen">🖼</button>
-            <button class="btn" data-a="todo-save" ${this._busy ? "disabled" : ""}>Guardar</button>
-            <button class="btn danger" data-a="todo-remove" ${this._busy ? "disabled" : ""}>Quitar</button>
-            <button class="btn ghost" data-a="todo-cancel">Cancelar</button></div>`;
-        }
-        // Like the Bring! app: a tile with the picture, the name and the quantity. Tap it to edit; the ✓ marks it as bought.
-        const file = this._todoImgs.get(it.summary);
-        const initial = esc([...it.summary][0]?.toUpperCase() ?? "");
-        const icon = file
-          ? `<img src="${IMAGES_URL}/${esc(file)}" alt="" loading="lazy" /><span class="ph" hidden>${initial}</span>`
-          : `<span class="ph">${initial}</span>`;
-        return `<div class="tile" role="button" tabindex="0" data-a="todo-edit" data-id="${esc(it.uid)}" aria-label="Editar ${esc(it.summary)}">
-          <span class="ico">${icon}</span><span class="nm">${esc(it.summary)}</span>${it.description ? `<span class="qty">${esc(it.description)}</span>` : ""}
-          <button class="ok" data-a="todo-done" data-id="${esc(it.uid)}" aria-label="Marcar ${esc(it.summary)} como comprado" ${this._busy ? "disabled" : ""}>✓</button></div>`;
-      })
-      .join("");
-    return `${head}${this._imgItem != null ? this._renderImagePicker() : ""}<div class="row"><input type="text" data-f="bnombre" placeholder="Añadir a la lista" value="${esc(this._form.bnombre)}" />
-        <input type="text" data-f="bspec" placeholder="Cantidad (opcional)" value="${esc(this._form.bspec)}" style="flex:0 1 9rem" />
-        <button class="btn" data-a="todo-add" ${this._busy ? "disabled" : ""}>Añadir</button></div>
-      ${rows ? `<div class="tiles">${rows}</div>` : `<div class="empty">La lista está vacía.</div>`}`;
+    return "";
   }
 
-  /** The ingredients of the dish: the chosen ones with their quantity, and a search to pick another or create one. */
-  _renderIngredientPicker(data) {
+  _mealForm(data, off) {
+    const f = this._form;
+    const q = (f.qing || "").trim();
+    const cats = data.categorias.map((c) => `<button type="button" class="chip" data-a="toggle-cat" data-id="${c.id}" aria-pressed="${f.cats.has(c.id)}">${esc(c.nombre)}</button>`).join("");
     const chosen = this._ings
-      .map(
-        (r, i) => `<div class="item">${this._thumb(data.ingredientes.find((x) => x.id === r.id)?.imagen)}<span class="name">${esc(r.nombre)}${r.id == null ? ' <span class="meta">(nuevo)</span>' : ""}</span>
-          <input type="text" data-spec="${i}" value="${esc(r.spec)}" placeholder="Cantidad" aria-label="Cantidad de ${esc(r.nombre)}" style="flex:0 1 8rem" />
-          <button class="btn danger" data-a="ing-del" data-idx="${i}" aria-label="Quitar ${esc(r.nombre)}">✕</button></div>`,
-      )
+      .map((r, i) => `<div class="rowi">${this._pic(r.nombre, this._ingFile(r.id))}<span class="t">${esc(r.nombre)}${r.id == null ? "<small>Nuevo</small>" : ""}</span>
+        <input class="field q" type="text" data-spec="${i}" value="${esc(r.spec)}" placeholder="Cantidad" aria-label="Cantidad de ${esc(r.nombre)}" autocomplete="off">
+        <button type="button" class="link" data-a="ing-del" data-i="${i}" aria-label="Quitar ${esc(r.nombre)}">Quitar</button></div>`)
       .join("");
-    const taken = new Set(this._ings.map((r) => r.nombre.toLowerCase()));
-    const q = this._form.qing.trim();
-    const matches = filterIngredients(data.ingredientes, q).filter((i) => !taken.has(i.nombre.toLowerCase()));
-    const shown = matches.slice(0, 12);
-    const exact = data.ingredientes.some((i) => i.nombre.toLowerCase() === q.toLowerCase()) || taken.has(q.toLowerCase());
-    const chips = shown
-      .map((i) => `<button class="chip" data-a="ing-pick" data-id="${i.id}">${i.imagen ? `<img src="${IMAGES_URL}/${esc(i.imagen)}" alt="" style="width:18px;height:18px;vertical-align:-4px;margin-right:4px" />` : ""}${esc(i.nombre)}</button>`)
-      .join("");
-    return `<div class="list">${chosen || '<div class="meta">Aún sin ingredientes.</div>'}</div>
-      <div class="row" style="margin-top:8px"><input type="text" data-f="qing" placeholder="Buscar un ingrediente o escribir uno nuevo" value="${esc(this._form.qing)}" />
-        <span data-live="create" style="display:contents">${q && !exact ? `<button class="btn ghost" data-a="ing-new">+ Crear «${esc(q)}»</button>` : ""}</span></div>
-      <div data-live="results"><div class="chips">${chips || (q ? '<span class="meta">Ninguno coincide.</span>' : "")}</div>
-      ${matches.length > shown.length ? `<div class="meta">Hay ${matches.length - shown.length} más: escribe para filtrar.</div>` : ""}</div>`;
-  }
-
-  _renderCategories(data) {
-    const rows = data.categorias
-      .map(
-        (c) => `<div class="item"><span class="name">${esc(c.nombre)}</span>
-          <button class="btn danger" data-a="delete-cat" data-id="${c.id}" ${this._busy ? "disabled" : ""}>Borrar</button></div>`,
-      )
-      .join("");
-    return `<div class="row"><input type="text" data-f="categoria" placeholder="Nueva categoría" value="${esc(this._form.categoria)}" />
-        <button class="btn" data-a="add-cat" ${this._busy ? "disabled" : ""}>Añadir</button></div>
-      <div class="list">${rows || `<div class="empty">No hay categorías.</div>`}</div>`;
+    const free = filterIngredients(data.ingredientes, q).filter((i) => !this._ings.some((r) => sameName(r.nombre, i.nombre)));
+    const exact = data.ingredientes.concat(this._ings).some((i) => sameName(i.nombre, q));
+    const chips = free.slice(0, 12).map((i) => `<button type="button" class="chip" data-a="ing-pick" data-id="${i.id}">${esc(i.nombre)}</button>`).join("");
+    return `${this._head(this._sheet.id == null ? "Nuevo plato" : "Editar plato")}
+      <label for="nombre" style="margin-top:0">Nombre</label><input class="field" id="nombre" type="text" data-f="nombre" value="${esc(f.nombre)}" autocomplete="off">
+      ${cats ? `<label>Categorías</label><div class="chips" style="margin-top:0">${cats}</div>` : ""}
+      <label for="qing">Ingredientes</label>${chosen}
+      <form data-submit="ing-new"><input class="field" id="qing" type="text" data-f="qing" data-search placeholder="Buscar o escribir uno nuevo" value="${esc(f.qing || "")}" autocomplete="off"></form>
+      <div class="chips" data-live="ings">${q && !exact ? `<button type="button" class="chip" aria-pressed="true" data-a="ing-new">Crear «${esc(q)}»</button>` : ""}${chips}</div>
+      <label for="pasos">Pasos, uno por línea</label><textarea class="field" id="pasos" data-f="pasos">${esc(f.pasos)}</textarea>
+      <div class="foot"><div class="btns" style="margin:0"><button class="btn" data-a="save-meal" ${off}>Guardar</button>
+        ${this._sheet.id == null ? "" : `<button class="btn bad" data-a="delete-meal" data-id="${this._sheet.id}" ${off}>Borrar plato</button>`}</div></div>`;
   }
 }
 
 customElements.define("homeapi-card", HomeApiCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "homeapi-card", name: "HomeAPI", description: "Menú semanal: asigna comidas y cenas, gestiona platos, ingredientes y categorías, y envía la compra a Bring!." });
+window.customCards.push({ type: "homeapi-card", name: "HomeAPI", description: "Menú semanal: asigna comidas y cenas, gestiona platos, ingredientes y categorías, y lleva la compra de Bring!." });
