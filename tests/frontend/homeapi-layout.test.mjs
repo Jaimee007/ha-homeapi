@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  aisleOf,
+  byAisle,
+  dayName,
+  lastPlanned,
+  mergeSpecs,
+  sameName,
+  shoppingNeeds,
+  suggestWeek,
   dayParts,
   filterIngredients,
   ingredientUsage,
@@ -155,4 +163,72 @@ test("filterIngredients ignores accents and case and needs every word", () => {
   assert.deepEqual(filterIngredients(list, "pim").length, 2);
   assert.deepEqual(filterIngredients(list, "pim rojo").map((i) => i.nombre), ["Pimiento rojo"]);
   assert.equal(filterIngredients(list, "").length, 3);
+});
+
+test("dayName and sameName", () => {
+  assert.equal(dayName("2026-12-28"), "lunes");
+  assert.equal(dayName("2027-01-03"), "domingo");
+  assert.ok(sameName(" Champiñones", "champinones"));
+  assert.ok(!sameName("Leche", "Leche sin lactosa"));
+});
+
+test("aisleOf uses the picture first and the name when there is none", () => {
+  assert.equal(aisleOf("Tomates", "tomaten.png"), "fruta");
+  assert.equal(aisleOf("Pilas", "batterien.png"), "hogar");
+  assert.equal(aisleOf("Alioli", "dip.png"), "despensa");
+  assert.equal(aisleOf("Picos"), "pan");
+  assert.equal(aisleOf("Pimienta negra"), "despensa");
+  assert.equal(aisleOf("Pimientos del piquillo"), "fruta");
+  assert.equal(aisleOf("Almohada"), "otros");
+});
+
+test("byAisle keeps the walking order and drops empty aisles", () => {
+  const files = { Pilas: "batterien.png", Tomates: "tomaten.png" };
+  const got = byAisle([{ summary: "Pilas" }, { summary: "Tomates" }, { summary: "Percha" }], (n) => files[n] ?? "");
+  assert.deepEqual(got.map(([k, l]) => [k, l.map((i) => i.summary)]), [["fruta", ["Tomates"]], ["hogar", ["Pilas"]], ["otros", ["Percha"]]]);
+});
+
+test("mergeSpecs adds what shares a unit and lists the rest", () => {
+  assert.equal(mergeSpecs(["2", "3"]), "5");
+  assert.equal(mergeSpecs(["500 g", "250 g"]), "750 g");
+  assert.equal(mergeSpecs(["1,5 kg", "1 kg"]), "2.5 kg");
+  assert.equal(mergeSpecs(["1 bote", "200 g", "", null, "al gusto"]), "1 bote, 200 g, al gusto");
+  assert.equal(mergeSpecs([]), "");
+});
+
+const dishes = [
+  { id: 1, nombre: "Lentejas", categorias: [], ingredientes: [{ id: 5, nombre: "Cebollas", spec: "1" }, { id: 9, nombre: "Lentejas", spec: "" }], pasos: [] },
+  { id: 2, nombre: "Sopa", categorias: [], ingredientes: [{ id: 5, nombre: "Cebollas", spec: "2" }, { id: 7, nombre: "Huevos", spec: "" }], pasos: [] },
+  { id: 3, nombre: "Pizza", categorias: [], ingredientes: [], pasos: [] },
+];
+const slot = (id) => ({ id, nombre: dishes[id - 1].nombre });
+
+test("shoppingNeeds joins the dishes still to come and says what is already on a list", () => {
+  const dias = [
+    { fecha: "2026-12-27", comida: slot(3), cena: slot(2) }, // gone
+    { fecha: "2026-12-28", comida: slot(1), cena: slot(2) },
+    { fecha: "2026-12-29", comida: slot(1), cena: null },
+  ];
+  const items = [{ summary: "huevos", status: "needs_action" }, { summary: "Lentejas", status: "completed" }];
+  assert.deepEqual(shoppingNeeds(dias, "2026-12-28", dishes, items), [
+    { nombre: "Cebollas", spec: "4", platos: ["Lentejas", "Sopa"], estado: "falta" },
+    { nombre: "Lentejas", spec: "", platos: ["Lentejas"], estado: "reciente" },
+    { nombre: "Huevos", spec: "", platos: ["Sopa"], estado: "lista" },
+  ]);
+});
+
+test("lastPlanned keeps the latest day before today", () => {
+  const ev = (d, s) => ({ start: { dateTime: `${d}T14:00:00+01:00` }, summary: s });
+  const events = [ev("2026-12-14", "Cena: Pizza"), ev("2026-12-20", "Comida: Pizza"), ev("2026-12-28", "Comida: Pizza"), ev("2026-12-15", "Comida: Sopa")];
+  assert.deepEqual(lastPlanned(events, "2026-12-28"), { Pizza: "2026-12-20", Sopa: "2026-12-15" });
+});
+
+test("suggestWeek fills only empty slots from today, without repeating, the longest unseen first", () => {
+  const week = [
+    { fecha: "2026-12-27", comida: null, cena: null },
+    { fecha: "2026-12-28", comida: slot(1), cena: null },
+    { fecha: "2026-12-29", comida: null, cena: null },
+  ];
+  const got = suggestWeek(week, week, dishes, { Pizza: "2026-12-20" }, "2026-12-28", () => 0);
+  assert.deepEqual(got.map((s) => [s.fecha, s.momento, s.plato.nombre]), [["2026-12-28", "cena", "Sopa"], ["2026-12-29", "comida", "Pizza"]]);
 });
