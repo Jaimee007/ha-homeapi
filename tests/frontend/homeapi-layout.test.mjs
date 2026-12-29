@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import { dishIdeas, dishLook,
   aisleOf,
   byAisle,
   dayName,
@@ -231,4 +231,23 @@ test("suggestWeek fills only empty slots from today, without repeating, the long
   ];
   const got = suggestWeek(week, week, dishes, { Pizza: "2026-12-20" }, "2026-12-28", () => 0);
   assert.deepEqual(got.map((s) => [s.fecha, s.momento, s.plato.nombre]), [["2026-12-28", "cena", "Sopa"], ["2026-12-29", "comida", "Pizza"]]);
+});
+
+test("dishLook goes by what the dish is, not by what it has in it", () => {
+  const kind = (n) => dishLook(n).familia;
+  const cases = {
+    "Tosta de brie con tortilla": "pan", "Tortilla de patatas": "huevo", "Pasta con salsa de pimientos": "pasta", "Pimientos rellenos": "verdura",
+    "Hamburguesa de atún": "pescado", Hamburguesa: "carne", "Arroz con pollo y curry": "arroz", Ñoquis: "pasta", "Garbanzos fritos": "cuchara",
+    "Berenjenas con ensalada de patata crujiente": "verdura", "Bocadillo de calamares": "pan", "Filetes con patatas": "carne", Tiramisú: "otros",
+  };
+  for (const [name, want] of Object.entries(cases)) assert.equal(kind(name), want, name);
+  assert.deepEqual(dishLook("Tiramisú"), { familia: "otros", imagen: "" });
+});
+
+test("dishIdeas offers one of each kind, not planned, the longest unseen first, always in the same order", () => {
+  const dias = [{ fecha: "2026-12-28", comida: slot(1), cena: null }];
+  const more = [...dishes, { id: 4, nombre: "Cocido", categorias: [], ingredientes: [], pasos: [] }];
+  const got = () => dishIdeas(dias, more, { Pizza: "2026-12-20", Sopa: "2026-12-10" }, "2026-12-28").map((p) => p.nombre);
+  assert.deepEqual(got(), ["Cocido", "Pizza"]); // never planned first; Sopa is the same kind as Cocido
+  assert.deepEqual(got(), got());
 });
