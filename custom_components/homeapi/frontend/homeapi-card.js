@@ -1,7 +1,7 @@
 // homeapi-card: Lovelace card for the weekly meal menu and the Bring! shopping lists.
 //
-// Three sheets of paper on a tablecloth, one visible at a time: the menu of the week, the shopping list as a till receipt,
-// and the dishes (with their ingredients, categories and pictures). It reads the attributes of `sensor.homeapi_datos` and
+// Three screens, one visible at a time, each a solid colour with round tinted chips: the board of the week, the shopping
+// list, and the dishes (with their ingredients, categories and pictures). It reads the attributes of `sensor.homeapi_datos` and
 // changes things only through the homeapi.* services and Home Assistant's own todo.* services.
 //
 // Every change shows at once and is sent in the background, one after another: `_over` (menu slots) and `_patch` (shopping
@@ -15,18 +15,31 @@
 const V = new URL(import.meta.url).search;
 const IMAGES_URL = "/local/homeapi/items";
 const {
-  AISLES, aisleOf, byAisle, dayName, dayParts, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, isDrag, lastPlanned,
+  AISLES, aisleOf, byAisle, dayName, dayParts, dishIdeas, dishLook, dropPlan, edgeScrollSpeed, esc, filterIngredients, filterMeals, ingredientUsage, isDrag, lastPlanned,
   parseStepLines, sameName, shoppingNeeds, suggestWeek, weekName, weekRange, weekStats, weeksOf,
 } = await import(`./homeapi-layout.js${V}`);
-const { FONTS, STYLE } = await import(`./homeapi-style.js${V}`);
+const { STYLE } = await import(`./homeapi-style.js${V}`);
 
 const ENTITY = "sensor.homeapi_datos";
 const CALENDAR = "calendar.homeapi_menu";
 const SLOTS = ["comida", "cena"];
 const LONG_PRESS_MS = 500;
-const AISLE_COLORS = {
-  fruta: "#2f7a46", carne: "#a92f3d", pescado: "#17639c", frio: "#2b74a8", pan: "#7a4a94", despensa: "#a8570f", bebidas: "#8c4a2a", hogar: "#5d5f8a", higiene: "#5d5f8a",
+// The tones of the chips, by kind of dish and by aisle.
+const YELLOW = "#ffd65a", ORANGE = "#ffb870", CORAL = "#ff9d8c", BLUE = "#6eb4ff", GREEN = "#78e18c", TEAL = "#55e1cd", PURPLE = "#bea0ff", PINK = "#ffa0cd";
+const DISH_TONES = { pasta: YELLOW, arroz: ORANGE, carne: CORAL, pescado: BLUE, verdura: GREEN, huevo: TEAL, cuchara: PURPLE, pan: PINK, otros: YELLOW };
+const AISLE_TONES = { fruta: GREEN, carne: CORAL, pescado: BLUE, frio: TEAL, pan: PINK, despensa: ORANGE, bebidas: YELLOW, hogar: PURPLE, higiene: BLUE, otros: YELLOW };
+// Material Design Icons (Apache 2.0), inline so that the card draws them at once.
+const ICONS = {
+  wand: "M7.5,5.6L5,7L6.4,4.5L5,2L7.5,3.4L10,2L8.6,4.5L10,7L7.5,5.6M19.5,15.4L22,14L20.6,16.5L22,19L19.5,17.6L17,19L18.4,16.5L17,14L19.5,15.4M22,2L20.6,4.5L22,7L19.5,5.6L17,7L18.4,4.5L17,2L19.5,3.4L22,2M13.34,12.78L15.78,10.34L13.66,8.22L11.22,10.66L13.34,12.78M14.37,7.29L16.71,9.63C17.1,10 17.1,10.65 16.71,11.04L5.04,22.71C4.65,23.1 4,23.1 3.63,22.71L1.29,20.37C0.9,20 0.9,19.35 1.29,18.96L12.96,7.29C13.35,6.9 14,6.9 14.37,7.29Z",
+  check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  menu: "M11,9H9V2H7V9H5V2H3V9C3,11.12 4.66,12.84 6.75,12.97V22H9.25V12.97C11.34,12.84 13,11.12 13,9V2H11V9M16,6V14H18.5V22H21V2C18.24,2 16,4.24 16,6Z",
+  cart: "M17,18C15.89,18 15,18.89 15,20A2,2 0 0,0 17,22A2,2 0 0,0 19,20C19,18.89 18.1,18 17,18M1,2V4H3L6.6,11.59L5.24,14.04C5.09,14.32 5,14.65 5,15A2,2 0 0,0 7,17H19V15H7.42A0.25,0.25 0 0,1 7.17,14.75C7.17,14.7 7.18,14.66 7.2,14.63L8.1,13H15.55C16.3,13 16.96,12.58 17.3,11.97L20.88,5.5C20.95,5.34 21,5.17 21,5A1,1 0 0,0 20,4H5.21L4.27,2M7,18C5.89,18 5,18.89 5,20A2,2 0 0,0 7,22A2,2 0 0,0 9,20C9,18.89 8.1,18 7,18Z",
+  plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  next: "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z",
+  book: "M12 21.5C10.65 20.65 8.2 20 6.5 20C4.85 20 3.15 20.3 1.75 21.05C1.65 21.1 1.6 21.1 1.5 21.1C1.25 21.1 1 20.85 1 20.6V6C1.6 5.55 2.25 5.25 3 5C4.11 4.65 5.33 4.5 6.5 4.5C8.45 4.5 10.55 4.9 12 6C13.45 4.9 15.55 4.5 17.5 4.5C18.67 4.5 19.89 4.65 21 5C21.75 5.25 22.4 5.55 23 6V20.6C23 20.85 22.75 21.1 22.5 21.1C22.4 21.1 22.35 21.1 22.25 21.05C20.85 20.3 19.15 20 17.5 20C15.8 20 13.35 20.65 12 21.5M12 8V19.5C13.35 18.65 15.8 18 17.5 18C18.7 18 19.9 18.15 21 18.5V7C19.9 6.65 18.7 6.5 17.5 6.5C15.8 6.5 13.35 7.15 12 8M13 11.5C14.11 10.82 15.6 10.5 17.5 10.5C18.41 10.5 19.26 10.59 20 10.78V9.23C19.13 9.08 18.29 9 17.5 9C15.73 9 14.23 9.28 13 9.84V11.5M17.5 11.67C15.79 11.67 14.29 11.93 13 12.46V14.15C14.11 13.5 15.6 13.16 17.5 13.16C18.54 13.16 19.38 13.24 20 13.4V11.9C19.13 11.74 18.29 11.67 17.5 11.67M20 14.57C19.13 14.41 18.29 14.33 17.5 14.33C15.67 14.33 14.17 14.6 13 15.13V16.82C14.11 16.16 15.6 15.83 17.5 15.83C18.54 15.83 19.38 15.91 20 16.07V14.57Z",
+  prev: "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z",
 };
+const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 
 /** Picture file -> true when it is a white line drawing (all of Bring!'s are). Looked at once per file. */
 const isLineArt = new Map();
@@ -57,7 +70,6 @@ class HomeApiCard extends HTMLElement {
     this._screen = "menu"; // "menu" | "compra" | "platos"
     this._sub = "platos"; // inside "platos": "platos" | "ingredientes" | "categorias"
     this._week = 0;
-    this._showPast = false;
     this._sheet = null; // what the bottom sheet shows: { k: "slot" | "dish" | "form" | "needs" | "item" | "image", ... }
     this._form = {}; // text typed in any field, by its data-f
     this._cat = null; // category filter
@@ -69,17 +81,18 @@ class HomeApiCard extends HTMLElement {
     this._lists = new Map(); // todo entity -> { items, loaded, error, unsub }
     this._list = null; // the shopping list on screen
     this._patch = new Map(); // "entity|uid" -> { ...changed fields, removed?, added?, done }
-    this._cart = new Map(); // "entity|uid" -> the item as it was when ticked off here (stays on the receipt, struck through)
+    this._cart = new Map(); // "entity|uid" -> the item as it was when ticked off here (stays on the list, ticked)
     this._imgs = new Map(); // product or dish name -> picture file ("" when it has none), asked once per name
     this._imgAll = []; // every picture available, for the picker
     this._last = {}; // dish name -> last day it was planned
     this._moving = null; // "move mode": the slot waiting for a destination
+    this._idea = null; // the id of the dish taken from the ideas, waiting for a slot
     this._drag = null;
     this._noClick = false;
     this._dirty = false; // a render was skipped during a drag
 
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="cloth"><div class="in"></div></div>
-      <dialog aria-label="Panel"><div class="sheet"></div></dialog><div class="toast" popover="manual" role="status"></div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="card"><span class="probe" aria-hidden="true">A</span><div class="in" lang="es"></div></div>
+      <dialog aria-label="Panel" lang="es"><div class="sheet"></div></dialog><div class="toast" popover="manual" role="status"></div>`;
     const root = this.shadowRoot;
     this._app = root.querySelector(".in");
     this._dialog = root.querySelector("dialog");
@@ -106,17 +119,17 @@ class HomeApiCard extends HTMLElement {
 
   connectedCallback() {
     window.addEventListener("touchstart", this._shield, { capture: true, passive: true });
-    if (!document.getElementById("homeapi-fonts")) {
-      const style = document.createElement("style");
-      style.id = "homeapi-fonts";
-      style.textContent = FONTS(new URL("./fonts", import.meta.url).href);
-      document.head.appendChild(style);
-    }
+    // A phone set to large text enlarges every letter, but not the slots. Measure by how much, so the names of the dishes
+    // grow only as far as they fit in half a screen (the sheet shows them at full size).
+    const probe = this.shadowRoot.querySelector(".probe");
+    this._sizer = new ResizeObserver(() => this.style.setProperty("--fit", Math.min(1, 115 / (probe.offsetHeight || 100)).toFixed(3)));
+    this._sizer.observe(probe);
     if (this._hass) this._subscribe();
   }
 
   disconnectedCallback() {
     window.removeEventListener("touchstart", this._shield, { capture: true });
+    this._sizer?.disconnect();
     cancelAnimationFrame(this._scrollRaf);
     for (const l of this._lists.values()) l.unsub?.then((off) => off?.()).catch(() => {});
     this._lists.clear();
@@ -138,7 +151,6 @@ class HomeApiCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    this.classList.toggle("claro", hass.themes?.darkMode === false);
     if (first) this._loadLast();
     if (this.isConnected) this._subscribe();
     // Render only when the data changed, not on every state tick of the house.
@@ -233,7 +245,7 @@ class HomeApiCard extends HTMLElement {
     return out;
   }
 
-  /** What the receipt shows: what is left to buy, plus what has been ticked off here since the last "Terminar compra". */
+  /** What the list shows: what is left to buy, plus what has been ticked off here since the last "Terminar compra". */
   _ticket(entity) {
     return this._items(entity)
       .filter((i) => i.status === "needs_action" || this._cart.has(`${entity}|${i.uid}`))
@@ -388,7 +400,7 @@ class HomeApiCard extends HTMLElement {
 
   // Dragging a dish ------------------------------------------------------------------------------------------
   // A mouse drags a filled slot from anywhere on it (after 8 px of movement, so a click still opens the sheet).
-  // A finger drags from the handle on the right of the slot (.grip): the handle has touch-action: none, so the
+  // A finger drags from the picture of the dish (.grip), which is the handle: it has touch-action: none, so the
   // browser does not scroll while it is held, and swipe_nav is kept from seeing the touch (see _shield). The
   // rest of the slot still scrolls the page and still opens the sheet. Near the top or bottom edge the page
   // scrolls by itself. "Mover" in the sheet is the fallback for both, and the way to reach the other week.
@@ -452,6 +464,7 @@ class HomeApiCard extends HTMLElement {
       d.ghost = document.createElement("div");
       d.ghost.className = "ghost";
       d.ghost.textContent = this._meal(d.src)?.nombre ?? "";
+      d.ghost.style.setProperty("--c", d.el.style.getPropertyValue("--c"));
       this.shadowRoot.appendChild(d.ghost);
       this._scrollRaf = requestAnimationFrame(() => this._autoScroll());
     }
@@ -494,7 +507,7 @@ class HomeApiCard extends HTMLElement {
     setTimeout(() => (this._noClick = false), 60);
   }
 
-  /** Holding a line of the receipt opens it for editing. */
+  /** Holding an item of the shopping list opens it for editing. */
   _pressStart(e) {
     const el = e.target.closest?.(".line");
     if (!el || e.button) return;
@@ -527,8 +540,13 @@ class HomeApiCard extends HTMLElement {
     }
     const file = img.dataset.file;
     if (!isLineArt.has(file)) isLineArt.set(file, looksLikeLineArt(img));
+    if (isLineArt.get(file)) { // painted in the colour of its chip instead (see _pic)
+      const el = img.parentElement;
+      el.classList.add("ink");
+      el.style.setProperty("--m", `url("${img.getAttribute("src")}")`);
+      return img.remove();
+    }
     img.classList.add("seen");
-    img.classList.toggle("ink", isLineArt.get(file));
   }
 
   _onInput(e) {
@@ -589,18 +607,17 @@ class HomeApiCard extends HTMLElement {
         this._sub = "platos";
         this._cat = null;
         this._form.q = this._form.qi = "";
-        this._moving = null;
-        return this._render();
+        this._moving = this._idea = null;
+        this._render();
+        if (this.getBoundingClientRect().top < 0) this.scrollIntoView(); // the buttons are always at hand, the new screen starts at its top
+        return;
       case "sub":
         this._sub = d.v;
         this._form.q = this._form.qi = "";
         this._cat = null;
         return this._render();
       case "week":
-        this._week = 1 - this._week;
-        return this._render();
-      case "past":
-        this._showPast = !this._showPast;
+        this._week = Number(d.i);
         return this._render();
       case "close":
         return close();
@@ -614,13 +631,23 @@ class HomeApiCard extends HTMLElement {
           this._moving = null;
           return this._move(src, d);
         }
+        if (this._idea != null) {
+          const meal = this._dish(this._idea);
+          this._idea = null;
+          return meal ? this._assign([{ fecha: d.fecha, momento: d.momento, meal }], `${meal.nombre}, en el menú`) : this._render();
+        }
         this._form.q = "";
         this._cat = null;
         return this._open({ k: "slot", fecha: d.fecha, momento: d.momento });
+      case "idea":
+        this._idea = this._idea === Number(d.id) ? null : Number(d.id);
+        this._moving = null;
+        return this._render();
       case "cancel-move":
         this._moving = null;
         return this._render();
       case "start-move":
+        this._idea = null;
         this._moving = { fecha: this._sheet.fecha, momento: this._sheet.momento };
         close();
         return this._render();
@@ -628,7 +655,7 @@ class HomeApiCard extends HTMLElement {
         const { fecha, momento } = this._sheet;
         const meal = this._dish(d.id);
         close();
-        return this._assign([{ fecha, momento, meal }], `${meal.nombre}, en la carta`);
+        return this._assign([{ fecha, momento, meal }], `${meal.nombre}, en el menú`);
       }
       case "clear": {
         const { fecha, momento } = this._sheet;
@@ -660,7 +687,7 @@ class HomeApiCard extends HTMLElement {
         return;
       }
 
-      // The receipt
+      // The shopping list
       case "list":
         this._list = d.id;
         return this._render();
@@ -863,18 +890,21 @@ class HomeApiCard extends HTMLElement {
     const range = f ? [active.selectionStart, active.selectionEnd] : null;
     const key = active && !f ? ["a", "uid", "id", "fecha", "momento", "v", "n"].filter((k) => active.dataset[k] !== undefined) : [];
     const selector = f ? `[data-f="${f}"]` : key.map((k) => `[data-${k}="${CSS.escape(active.dataset[k])}"]`).join("");
+    const strip = host.querySelector(".strip")?.scrollLeft;
     host.innerHTML = html;
+    if (strip) host.querySelector(".strip")?.scrollTo(strip, 0);
     if (!selector) return;
     const next = host.querySelector(selector);
     next?.focus({ preventScroll: true });
     if (range) next?.setSelectionRange(...range);
   }
 
-  /** A picture, or the initial of the name. `cls` is "disc" for the coloured circle. */
+  /** A picture, or the initial of the name. `cls` is "disc" for the tinted circle; line drawings take the text colour. */
   _pic(name, file, cls = "", style = "") {
     const initial = esc([...String(name)][0]?.toUpperCase() ?? "?");
-    const known = isLineArt.has(file) ? `seen${isLineArt.get(file) ? " ink" : ""}` : "";
-    const inner = file ? `<img class="${known}" src="${IMAGES_URL}/${esc(file)}" data-file="${esc(file)}" data-i="${initial}" alt="" loading="lazy">` : initial;
+    const src = `${IMAGES_URL}/${esc(encodeURIComponent(file || ""))}`;
+    if (isLineArt.get(file)) return `<span class="ic ${cls} ink" style="--m:url('${src}');${style}" aria-hidden="true"></span>`;
+    const inner = file ? `<img class="${isLineArt.has(file) ? "seen" : ""}" src="${src}" data-file="${esc(file)}" data-i="${initial}" alt="" loading="lazy">` : initial;
     return `<span class="ic ${cls}" ${style ? `style="${style}"` : ""} aria-hidden="true">${inner}</span>`;
   }
 
@@ -887,95 +917,122 @@ class HomeApiCard extends HTMLElement {
     return this._imgs.get(name) || this._data?.ingredientes.find((i) => sameName(i.nombre, name))?.imagen || "";
   }
 
-  /** The disc of a dish: the picture its own name suggests, or its first ingredient's; the colour is that of its aisle. */
+  /** The colour of a dish and its picture: the one its own name has, the usual one for that kind of dish, or its first ingredient's. */
+  _look(nombre) {
+    const { familia, imagen } = dishLook(nombre);
+    const dish = this._data.platos.find((p) => p.nombre === nombre);
+    return { color: DISH_TONES[familia], file: this._imgs.get(nombre) || imagen || dish?.ingredientes.map((i) => this._ingFile(i.id)).find(Boolean) || "" };
+  }
+
   _dishDisc(m) {
-    const file = this._imgs.get(m.nombre) || m.ingredientes.map((i) => this._ingFile(i.id)).find(Boolean) || "";
-    const color = file ? AISLE_COLORS[aisleOf(m.nombre, file)] : "";
-    return this._pic(m.nombre, file, "disc", color ? `--c:${color}` : "");
+    const { color, file } = this._look(m.nombre);
+    return this._pic(m.nombre, file, "disc", `--c:${color}`);
   }
 
   _compose() {
     const data = this._data;
+    this.dataset.screen = this._screen;
     if (!data) {
-      return `<div class="tabs"></div><div class="paper"><h1>${esc(this._config.title)}</h1>
-        <p class="msg" role="alert">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</p></div>`;
+      return `<h1>${esc(this._config.title)}</h1>
+        <p class="msg" role="alert">No encuentro <code>${esc(this._config.entity)}</code>. Revisa que la integración HomeAPI esté añadida.</p>`;
     }
     const main = this._entities[0];
     const open = main && this._lists.get(main)?.loaded ? this._items(main).filter((i) => i.status === "needs_action").length : 0;
-    const tab = (v, label, n = 0) =>
-      `<button data-a="tab" data-v="${v}" role="tab" aria-selected="${this._screen === v}">${label}${n ? `<span class="num">${n}</span>` : ""}</button>`;
+    const tab = (v, label, name, n = 0) =>
+      `<button data-a="tab" data-v="${v}" role="tab" aria-selected="${this._screen === v}"><span class="o">${icon(name)}${n ? `<span class="num">${n}</span>` : ""}</span>${label}</button>`;
     const body = this._screen === "menu" ? this._menu(data) : this._screen === "compra" ? this._shopping() : this._kitchen(data);
-    return `<div class="tabs" role="tablist">${tab("menu", "Menú")}${tab("compra", "Ticket", open)}${tab("platos", "Platos")}</div>${body}`;
+    return `${body}<div class="nav" role="tablist" aria-label="${esc(this._config.title)}">${tab("menu", "Menú", "menu")}${tab("compra", "Compra", "cart", open)}${tab("platos", "Platos", "book")}</div>`;
+  }
+
+  /** `n` of `total`, on a ring like the one of the main card. */
+  _ring(n, total) {
+    const length = 2 * Math.PI * 47;
+    return `<div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/>
+      ${n ? `<circle class="on" cx="50" cy="50" r="47" stroke-dasharray="${(length * n) / total} ${length}" transform="rotate(90 50 50)"/>` : ""}</svg><p><b>${n}</b>de ${total}</p></div>`;
   }
 
   _menu(data) {
-    const week = weeksOf(this._dias)[this._week] ?? [];
-    const past = week.filter((d) => d.fecha < data.hoy);
-    const shown = this._showPast ? week : week.filter((d) => d.fecha >= data.hoy);
+    const weeks = weeksOf(this._dias);
+    const week = weeks[this._week] ?? [];
     const moving = this._moving && this._meal(this._moving);
     if (this._moving && !moving) this._moving = null; // the dish is gone (changed elsewhere): leave move mode
+    const idea = this._idea != null && this._dish(this._idea);
+    if (!idea) this._idea = null;
+    const held = moving || idea;
     const slot = (d, momento) => {
       const meal = d[momento];
+      const p = dayParts(d.fecha);
+      const at = `data-a="slot" data-fecha="${d.fecha}" data-momento="${momento}"`;
+      if (!meal) return `<button class="slot" ${at} aria-label="${held ? "Poner en" : "Elegir"} ${momento} del ${dayName(d.fecha)} ${p.day}">${held ? "Poner aquí" : icon("plus")}</button>`;
+      const { color, file } = this._look(meal.nombre);
       const source = moving && this._moving.fecha === d.fecha && this._moving.momento === momento;
-      return `<button class="slot ${meal ? "filled" : ""} ${source ? "moving" : ""}" data-a="slot" data-fecha="${d.fecha}" data-momento="${momento}">
-        <span class="name">${meal ? esc(meal.nombre) : moving ? "Mover aquí" : "Elegir plato"}</span><small>${momento}</small>${meal ? '<span class="grip" aria-hidden="true"></span>' : ""}</button>`;
+      return `<button class="slot filled ${source ? "moving" : ""}" style="--c:${color}" ${at}>${this._pic(meal.nombre, file, "grip")}<span class="name">${esc(meal.nombre)}</span></button>`;
     };
-    const days = shown
-      .map((d, i) => {
+    const days = week
+      .map((d) => {
         const p = dayParts(d.fecha);
-        const today = d.fecha === data.hoy;
-        return `<div class="day ${i ? "" : "first"} ${today ? "today" : ""} ${d.fecha < data.hoy ? "past" : ""}">
-          <div class="date"><small>${today ? "Hoy" : p.weekday}</small>${p.day}</div><div>${SLOTS.map((m) => slot(d, m)).join("")}</div></div>`;
+        return `<div class="day ${d.fecha === data.hoy ? "today" : d.fecha < data.hoy ? "past" : ""}"><div class="date">${p.weekday}<b>${p.day}</b></div>${SLOTS.map((m) => slot(d, m)).join("")}</div>`;
       })
       .join("");
     const stats = weekStats(week, data.hoy);
-    const empty = week.some((d) => d.fecha >= data.hoy && (!d.comida || !d.cena));
-    const missing = this._entities.length ? this._needs().filter((n) => n.estado === "falta").length : 0;
-    return `<div class="paper"><h1>${esc(this._config.title)}</h1>
-      <p class="sub">${esc(weekName(this._week))}, ${esc(weekRange(week))}. ${stats.asignadas} de ${stats.total} comidas.</p>
-      <p class="sub" style="margin:0"><button class="link" data-a="week">${this._week ? "Ver esta semana" : "Ver la próxima"}</button>${past.length ? `<button class="link" data-a="past">${this._showPast ? "Ocultar días pasados" : `Días pasados (${past.length})`}</button>` : ""}</p>
-      ${moving ? `<div class="moving-bar" role="status"><span>Toca dónde quieres «${esc(moving.nombre)}»</span><button class="link" data-a="cancel-move">Cancelar</button></div>` : ""}
-      ${days}
-      <div class="btns">${empty ? '<button class="btn" data-a="suggest">Sugerencia del chef</button>' : ""}
-        ${missing ? `<button class="btn sec" data-a="needs">Pedir ${plural(missing, "ingrediente", "ingredientes")}</button>` : ""}</div></div>`;
+    const empty = week.filter((d) => d.fecha >= data.hoy).reduce((n, d) => n + !d.comida + !d.cena, 0);
+    const arrow = (i, name, label) => `<button class="round" data-a="week" data-i="${i}" aria-label="${label}" ${i === this._week || !weeks[i] ? "disabled" : ""}>${icon(name)}</button>`;
+    const ideas = dishIdeas(this._dias, data.platos, this._last, data.hoy);
+    if (idea && !ideas.includes(idea)) ideas.unshift(idea);
+    return `<h1>${esc(weekName(this._week))}</h1><p class="sub">${esc(weekRange(week))}</p>
+      <div class="hero">${arrow(0, "prev", "Esta semana")}<div>${this._ring(stats.asignadas, stats.total)}
+        ${empty ? `<button class="pill" data-a="suggest">${icon("wand")}Rellenar ${empty}</button>` : `<span class="pill">${icon("check")}Completa</span>`}</div>${arrow(1, "next", "Próxima semana")}</div>
+      ${moving ? `<div class="bar" role="status"><span>Toca dónde quieres «${esc(moving.nombre)}»</span><button class="btn sec" data-a="cancel-move">Cancelar</button></div>` : ""}
+      <div class="board ${held ? "held" : ""}"><div class="day heads"><span></span><span>Comida</span><span>Cena</span></div>${days}</div>
+      ${ideas.length ? `<div><h3>${idea ? "Toca un hueco para ponerlo" : "Ideas para la semana"}</h3><div class="strip">${ideas
+        .map((p) => {
+          const { color, file } = this._look(p.nombre);
+          return `<button class="idea" style="--c:${color}" data-a="idea" data-id="${p.id}" aria-pressed="${p === idea}">${this._pic(p.nombre, file)}${esc(p.nombre)}</button>`;
+        })
+        .join("")}</div></div>` : ""}
+      ${this._missing()}`;
+  }
+
+  /** The way from the menu to the shopping: how many ingredients of the coming dishes are on no list. */
+  _missing() {
+    const n = this._entities.length ? this._needs().filter((x) => x.estado === "falta").length : 0;
+    return n ? `<div class="bar"><span>${n === 1 ? "Falta 1 ingrediente" : `Faltan ${n} ingredientes`} del menú en la compra</span><button class="btn" data-a="needs">Revisar</button></div>` : "";
   }
 
   _shopping() {
-    const wrap = (inner) => `<div class="paper ticket"><h2>LISTA DE LA COMPRA</h2>${inner}</div>`;
     const main = this._config.bring_entity;
-    if (!main) return wrap(`<hr><p>Añade en Home Assistant la integración oficial «Bring!» y pon su lista en la tarjeta: <code>bring_entity: todo.…</code></p>`);
-    if (!this._hass.states[main]) return wrap(`<p class="msg" role="alert">No encuentro <code>${esc(main)}</code>.</p>`);
+    if (!main) return `<h1>Compra</h1><p class="empty">Añade en Home Assistant la integración oficial «Bring!» y pon su lista en la tarjeta: <code>bring_entity: todo.…</code></p>`;
+    if (!this._hass.states[main]) return `<h1>Compra</h1><p class="msg" role="alert">No encuentro <code>${esc(main)}</code>.</p>`;
     const entity = this._list;
     const list = this._lists.get(entity);
     const count = (e) => (this._lists.get(e)?.loaded ? this._items(e).filter((i) => i.status === "needs_action").length : "");
+    const title = `<h1>${esc(this._listName(entity))}</h1>`;
     const tabs = this._entities.length > 1
-      ? `<div class="lists" role="tablist">${this._entities.map((e) => `<button data-a="list" data-id="${esc(e)}" role="tab" aria-selected="${e === entity}">${esc(this._listName(e))} ${count(e)}</button>`).join("")}</div>`
+      ? `<div class="lists" role="tablist" aria-label="Listas">${this._entities.map((e) => `<button data-a="list" data-id="${esc(e)}" role="tab" aria-selected="${e === entity}">${esc(this._listName(e))} <b>${count(e)}</b></button>`).join("")}</div>`
       : "";
-    if (list?.error) return wrap(`${tabs}<p class="msg" role="alert">${esc(list.error)}</p>`);
-    if (!list?.loaded) return wrap(`${tabs}<hr><p class="empty">Imprimiendo…</p>`);
+    if (list?.error) return `${title}${tabs}<p class="msg" role="alert">${esc(list.error)}</p>`;
+    if (!list?.loaded) return `${title}${tabs}<p class="empty">Cargando la lista…</p>`;
     const items = this._ticket(entity);
     const off = items.filter((i) => i.status !== "needs_action").length;
-    const lines = byAisle(items, (n) => this._itemFile(n))
-      .map(([aisle, group]) => `<p class="aisle">${AISLES[aisle]}</p>${group
+    const groups = byAisle(items, (n) => this._itemFile(n))
+      .map(([aisle, group]) => `<div style="--c:${AISLE_TONES[aisle]}"><h3>${AISLES[aisle]}</h3><div class="items">${group
         .map((i) => {
           const done = i.status !== "needs_action";
           return `<button class="line ${done ? "off" : ""}" data-a="tick" data-uid="${esc(i.uid)}" aria-pressed="${done}">
-            ${this._pic(i.summary, this._itemFile(i.summary))}<span class="t">${esc(i.summary)}</span><em>${esc(i.description || "")}</em></button>`;
+            ${done ? `<span class="ic disc">${icon("check")}</span>` : this._pic(i.summary, this._itemFile(i.summary), "disc")}<span class="t">${esc(i.summary)}${i.description ? `<small>${esc(i.description)}</small>` : ""}</span></button>`;
         })
-        .join("")}`)
+        .join("")}</div></div>`)
       .join("");
     const recent = [...new Set(list.items.filter((i) => i.status === "completed").map((i) => i.summary).concat(this._data.ingredientes.map((i) => i.nombre)))];
-    const bars = 46;
-    const missing = this._needs().filter((n) => n.estado === "falta").length;
-    return wrap(`${tabs}<hr>${lines || '<p class="empty">Nada pendiente.</p>'}<hr>
-      <p class="total"><span>En el carro</span><span>${off} de ${items.length}</span></p>
-      ${off ? '<button class="plain" data-a="todo-end">Terminar compra</button>' : ""}
+    return `${title}<p class="sub">${items.length - off ? `${items.length - off} por comprar` : "Nada pendiente"}</p>
+      ${items.length ? `<div class="hero"><div>${this._ring(off, items.length)}${off ? `<button class="pill" data-a="todo-end">${icon("check")}Terminar compra</button>` : ""}</div></div>` : ""}
+      ${tabs}
       <form class="add" data-submit="todo-add"><input class="field" type="text" data-f="nuevo" list="hg-recent" placeholder="Añadir artículo" aria-label="Añadir a la lista" value="${esc(this._form.nuevo || "")}" autocomplete="off" enterkeyhint="done">
         <button class="btn">Añadir</button></form>
       <datalist id="hg-recent">${recent.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+      ${groups}
       ${items.length ? '<p class="hint">Mantén pulsado un artículo para editarlo.</p>' : ""}
-      ${missing && entity === this._entities[0] ? `<button class="plain" data-a="needs">${missing === 1 ? "Falta 1 ingrediente" : `Faltan ${missing} ingredientes`} del menú</button>` : ""}
-      <div class="code" role="img" aria-label="${off} de ${items.length} en el carro">${Array.from({ length: bars }, (_, i) => `<i class="${items.length && i / bars < off / items.length ? "on" : ""}" style="flex:${1 + ((i * 7) % 4)}"></i>`).join("")}</div>`);
+      ${entity === this._entities[0] ? this._missing() : ""}`;
   }
 
   _catChips(data) {
@@ -1000,10 +1057,10 @@ class HomeApiCard extends HTMLElement {
   _kitchen(data) {
     if (this._sub === "ingredientes") return this._ingredients(data);
     if (this._sub === "categorias") return this._categories(data);
-    return `<div class="paper"><h1>Nuestros platos</h1>
-      <div class="btns" style="margin:16px 0"><button class="btn" data-a="new-meal">Nuevo plato</button>
+    return `<h1>${plural(data.platos.length, "plato", "platos")}</h1>
+      <div class="btns"><button class="btn" data-a="new-meal">Nuevo plato</button>
         <button class="btn sec" data-a="sub" data-v="ingredientes">Ingredientes</button><button class="btn sec" data-a="sub" data-v="categorias">Categorías</button></div>
-      ${this._dishSearch(data, "dish")}</div>`;
+      <div>${this._dishSearch(data, "dish")}</div>`;
   }
 
   _ingredients(data) {
@@ -1014,11 +1071,11 @@ class HomeApiCard extends HTMLElement {
       .map((i) => `<button class="rowi" data-a="ing" data-id="${i.id}">${this._pic(i.nombre, i.imagen)}<span class="t"><b>${esc(i.nombre)}</b>
         <small>${usage.get(i.id) ? `En ${plural(usage.get(i.id), "plato", "platos")}` : "Sin usar"}</small></span></button>`)
       .join("");
-    return `<div class="paper"><h1>Ingredientes</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
+    return `<h1>Ingredientes</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
       <input class="field" type="text" data-f="qi" data-search placeholder="Buscar o crear ingrediente" aria-label="Buscar o crear ingrediente" value="${esc(this._form.qi || "")}" autocomplete="off">
       <div data-live="ings">${typed && !exists ? `<div class="btns"><button class="btn" data-a="add-ing">Crear «${esc(typed)}»</button></div>` : ""}
       ${rows || '<p class="empty">Ningún ingrediente coincide.</p>'}</div>
-      <div class="btns"><button class="btn sec" data-a="download-imgs">Descargar imágenes de Bring!</button></div></div>`;
+      <div class="btns"><button class="btn sec" data-a="download-imgs">Descargar imágenes de Bring!</button></div>`;
   }
 
   _categories(data) {
@@ -1026,9 +1083,9 @@ class HomeApiCard extends HTMLElement {
       .map((c) => `<div class="rowi"><span class="t"><b>${esc(c.nombre)}</b><small>${plural(data.platos.filter((p) => p.categorias.includes(c.id)).length, "plato", "platos")}</small></span>
         <button class="link" data-a="delete-cat" data-id="${c.id}">Borrar</button></div>`)
       .join("");
-    return `<div class="paper"><h1>Categorías</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
+    return `<h1>Categorías</h1><p class="sub"><button class="link" data-a="sub" data-v="platos">Volver a los platos</button></p>
       <form class="add" data-submit="add-cat"><input class="field" type="text" data-f="categoria" placeholder="Nueva categoría" aria-label="Nueva categoría" value="${esc(this._form.categoria || "")}" autocomplete="off"><button class="btn">Añadir</button></form>
-      ${rows || '<p class="empty">No hay categorías.</p>'}</div>`;
+      <div>${rows || '<p class="empty">No hay categorías.</p>'}</div>`;
   }
 
   // The bottom sheet -----------------------------------------------------------------------------------------

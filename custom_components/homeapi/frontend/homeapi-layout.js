@@ -284,3 +284,53 @@ export function suggestWeek(week, dias, platos, last, hoy, rnd = Math.random) {
   }
   return out;
 }
+
+// What kind of dish it is, from the words of its name, and the Bring! picture to show when its name matches none.
+// The first rule that matches wins, so what a dish *is* ("tosta de…") goes before what it has in it ("…con pollo").
+const DISH_RULES = [
+  [/\b(atun|sushi|sashimi)\b/, "pescado", "thunfisch"],
+  [/^(tostas?|tostadas?)\b/, "pan", "toast"],
+  [/^(bocadillo|bocata|sandwich|pan)\b/, "pan", "baguette"],
+  [/^(empanad|croqueta|saladito|hojaldre)/, "pan", "blaetterteig"],
+  [/^(nachos|arepas?|quesadilla)/, "pan", "tortillas"],
+  [/^rollitos/, "pan", "chinese_to_go"],
+  [/^pizza/, "pan", "pizza"],
+  [/^tortilla|huevo/, "huevo", "eier"],
+  [/pasta|fideo|canelon|macarron|espagueti|espiral|lasan|noqui|tallarin|ravioli|carbonara/, "pasta", "nudeln"],
+  [/arroz|risotto|paella|\bpoke\b/, "arroz", "reis"],
+  [/lenteja|garbanzo|cocido|\bsopa|\bcrema\b|potaje|caldo|alubia|judiones|fabada|pure\b/, "cuchara", "suppe"],
+  [/bacalao|merluza|salmon|perca|dorada|lubina|sepia|gamba|calamar|pulpo|pescad|mejillon/, "pescado", "fisch"],
+  [/pollo|nuggets|alitas|pavo/, "carne", "poulet"],
+  [/hamburguesa|albondiga|filete|carne|libritos|ternera|cerdo|cordero|solomillo|costilla|lomo|fajita/, "carne", "rindfleisch"],
+  [/perrito|chorizo|txistorra|salchicha|morcilla/, "carne", "wurst"],
+  [/berenjena|parmigiana/, "verdura", "aubergine"],
+  [/patata/, "verdura", "kartoffeln"],
+  [/pimiento/, "verdura", "peperoni"],
+  [/ensalada|verdura|champinon|cebolla|calabac|brocoli|espinaca|setas|puerro/, "verdura", "salat"],
+];
+
+/** { familia, imagen } of a dish; `familia` is "otros" and `imagen` is "" when its name says nothing. */
+export function dishLook(nombre) {
+  const n = fold(nombre).trim();
+  const rule = DISH_RULES.find(([re]) => re.test(n));
+  return rule ? { familia: rule[1], imagen: `${rule[2]}.png` } : { familia: "otros", imagen: "" };
+}
+
+/**
+ * Dishes to offer for the week: not in the grid yet, the longest unseen first, and one of each kind. The order of those
+ * never planned changes from day to day but not each time the card is redrawn.
+ */
+export function dishIdeas(dias, platos, last, hoy) {
+  const used = new Set(dias.flatMap((d) => [d.comida?.id, d.cena?.id]));
+  const turn = Number(hoy.replaceAll("-", ""));
+  const kinds = new Set();
+  return platos
+    .filter((p) => !used.has(p.id))
+    .map((p) => ({ p, when: last[p.nombre] ?? "", tie: (p.id * 7919 + turn * 31) % 101 }))
+    .sort((a, b) => (a.when < b.when ? -1 : a.when > b.when ? 1 : a.tie - b.tie))
+    .map(({ p }) => p)
+    .filter((p) => {
+      const { familia } = dishLook(p.nombre);
+      return !kinds.has(familia) && kinds.add(familia);
+    });
+}

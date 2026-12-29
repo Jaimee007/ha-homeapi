@@ -3,9 +3,8 @@
 Home Assistant integration that keeps the weekly meal menu **inside Home Assistant**: no server, no API key, no
 tunnel. The data lives in one SQLite file (`config/homeapi/menu.db`), so it is part of every Home Assistant backup. It gives:
 
-- a **card** that looks like a printed menu on a tablecloth: the menu of this week and the next (tap a lunch or dinner to pick a
-  dish, drag to move or swap), the **Bring!** lists as a till receipt grouped by aisle, and the dishes with their ingredients,
-  categories and pictures;
+- a **card** with the whole week on one board, this one and the next (tap a lunch or dinner to pick a dish, drag to move or swap),
+  the **Bring!** lists as round chips grouped by aisle, and the dishes with their ingredients, categories and pictures;
 - a **calendar** (`calendar.homeapi_menu`) with one event per meal, and an optional one-way publication to **Google Calendar**;
 - **sensors** for today's and tomorrow's lunch and dinner, and the number of dishes and categories;
 - **services** to do the same from automations, scripts or voice.
@@ -58,23 +57,27 @@ title: Menú semanal   # optional, default "Menú de la semana"
 bring_entity: todo.bring   # optional, see below
 ```
 
+On the board a mouse drags a dish from anywhere on it and a finger drags it by its picture. Tapping one of the **Ideas** and then a slot
+puts that dish there. Each kind of dish has its own colour, worked out from its name. The card has its own solid colour, the same in
+light and dark themes.
+
 ### Bring!
 
-The **Ticket** tab shows the Bring! lists. `bring_entity` is the main one; the other lists of the same Bring! account are found on
+The **Compra** tab shows the Bring! lists. `bring_entity` is the main one; the other lists of the same Bring! account are found on
 their own.
 
-- Tap an item to tick it off: it is struck through at once and moves to "recently" in Bring! in the background. Tap it again to put it
-  back. "Terminar compra" clears the struck lines. Hold an item (or right-click it) to change its name, quantity or picture, or remove it.
-- **Pedir ingredientes** (in the menu) lists the ingredients of the dishes planned from today on, with their quantities added up. Those
+- Tap an item to tick it off: it shows a check at once and moves to "recently" in Bring! in the background. Tap it again to put it
+  back. "Terminar compra" clears the ticked ones. Hold an item (or right-click it) to change its name, quantity or picture, or remove it.
+- **Revisar** (under the menu and the main list) lists the ingredients of the dishes planned from today on, with their quantities added up. Those
   already on any list are left out, and those ticked off lately come unticked. Choose what you need and it goes to the main list.
-- **Sugerencia del chef** fills the empty slots of the week with dishes that are not planned yet, the longest unseen first.
+- **Rellenar** fills the empty slots of the week with dishes that are not planned yet, the longest unseen first.
 
 This needs Home Assistant's own [Bring! integration](https://www.home-assistant.io/integrations/bring/), which exposes
 each list as a `todo.*` entity; put the one you shop with in `bring_entity`. Nothing else is configured: HomeAPI is not
 involved and no Bring! password is stored by this integration.
 
-The card reads `sensor.homeapi_datos` and writes only through the `homeapi.*` and `todo.*` services. Its fonts (Abril Fatface, Figtree and
-Courier Prime, SIL Open Font License) are served by the integration, so nothing is loaded from outside.
+The card reads `sensor.homeapi_datos` and writes only through the `homeapi.*` and `todo.*` services. It uses the
+font of the Home Assistant theme, and nothing is loaded from outside.
 
 ## Entities
 
